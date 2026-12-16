@@ -1,0 +1,287 @@
+"""Exercise the plugin against a private Rex server with a stand-in Infisical CLI."""
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class PamTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory(dir="/tmp")
+        cls.addClassCleanup(temp.cleanup)
+        root = Path(temp.name)
+        plugin = root / "plugin with spaces"
+        plugin.mkdir()
+        shutil.copy(ROOT / "infisical.lua", plugin)
+        shutil.copy(ROOT / "quick.lua", plugin)
+        shutil.copy(ROOT / "accounts.py", plugin)
+        shutil.copy(ROOT / "favorites.py", plugin)
+        shutil.copy(ROOT / "rex_tabs.py", plugin)
+        shutil.copy(ROOT / "browser.py", plugin / "tui.py")
+        (root / "python3").symlink_to(shutil.which("python3"))
+        (root / "rex").symlink_to(shutil.which("rex"))
+        shutil.copy(ROOT / "tests/catalog_fixture.py", plugin / "browser.py")
+        cls.plugin = plugin
+        # Ensure the only possible CLI is our stub, even after a login shell sets PATH.
+        (plugin / "pam.sh").write_text(
+            f'export PATH={shlex.quote(str(root))}\n' + (ROOT / "pam.sh").read_text()
+        )
+        (plugin / "environment.sh").write_text(
+            f'export PATH={shlex.quote(str(root))}\n' + (ROOT / "environment.sh").read_text()
+        )
+        stub = root / "infisical"
+        stub.write_text('#!/bin/bash\nprintf "arg=<%s>\\n" "$@"\necho STUB_DONE\nif [[ $1 == run ]]; then /bin/sleep 5; fi\n')
+        stub.chmod(0o700)
+        config = root / "init.lua"
+        config.write_text(f'''
+local pam = dofile("{plugin}/infisical.lua")
+pam.shortcuts()
+pam.favorite("db", "Demo DB", {{
+    path = "demo/read only", profile = "sandbox", org = "example", duration = "30m",
+    port = 15432, target = "db.example.test",
+}})
+''')
+        endpoint = f"unix://{root}/rex.sock"
+        cls.command = ["rex", "-S", endpoint, "--autostart=false"]
+        cls.env = {k: v for k, v in os.environ.items() if not k.startswith("REX_")}
+        log = tempfile.TemporaryFile(mode="w+")
+        cls.addClassCleanup(log.close)
+        server = subprocess.Popen([
+            "rex", "server", "run", "--listen", endpoint, "--config", str(config),
+            "--state-dir", str(root / "state"),
+        ], env=cls.env, stdout=subprocess.DEVNULL, stderr=log)
+        cls.addClassCleanup(server.wait, timeout=5)
+        cls.addClassCleanup(server.terminate)
+        for _ in range(100):
+            if server.poll() is not None:
+                log.seek(0)
+                raise RuntimeError(log.read())
+            if (root / "rex.sock").exists():
+                break
+            time.sleep(0.05)
+        else:
+            raise TimeoutError("Private Rex server did not start")
+
+    def rex(self, *args):
+        result = subprocess.run(self.command + list(args), env=self.env, text=True,
+                                capture_output=True, timeout=10)
+        if result.returncode:
+            self.fail(result.stderr)
+        return result.stdout
+
+    def launch(self, *args):
+        result = json.loads(self.rex("do", *args, "--json"))
+        self.tab = ["-s", result["session_id"], "-b", result["block_id"]]
+        return result
+
+    def screen(self, marker):
+        for _ in range(60):
+            output = self.rex("capture", *self.tab, "--trim", "--unwrap")
+            if marker in output:
+                return output
+            time.sleep(0.05)
+        self.fail(f"Missing {marker!r} in {output!r}")
+
+    def answer(self, prompt, value):
+        self.screen(prompt)
+        if value:
+            self.rex("send", *self.tab, "--", value)
+        self.rex("send-key", *self.tab, "enter")
+
+    def check_args(self, *expected):
+        lines = self.screen("STUB_DONE").splitlines()
+        self.assertEqual([s for s in lines if s.startswith("arg=")],
+                         [f"arg=<{arg}>" for arg in ("pam", "access", *expected)])
+
+    def test_palette_and_favorite(self):
+        first = self.launch("infisical_pam")
+        self.answer("demo/bastion", "bastion")
+        self.answer("Duration", "")
+        self.answer("Audit reason", "")
+        self.check_args("demo/bastion", "--duration=1h", "--profile=sandbox")
+        second = self.launch("-s", first["session_id"], "infisical_pam_db")
+        self.assertEqual(first["session_id"], second["session_id"])
+        self.assertNotEqual(first["window_id"], second["window_id"])
+        self.assertIn("PAM · Demo DB", self.rex("window", "ls", "-s", first["session_id"]))
+        self.answer("Audit reason", "check $(echo literal)")
+        self.check_args("demo/read only", "--duration=30m", "--profile=sandbox",
+                        "--org=example", "--target=db.example.test", "--port=15432",
+                        "--reason=check $(echo literal)")
+
+    def test_proxy(self):
+        self.launch("infisical_pam_proxy")
+        self.screen("Search")
+        self.rex("send-key", *self.tab, "ctrl+p")
+        self.answer("Enter a folder", "demo/shell")
+        self.answer("Duration", "2h")
+        self.answer("Audit reason", "ticket 123")
+        self.check_args("demo/shell", "--duration=2h", "--proxy", "--profile=sandbox", "--reason=ticket 123")
+
+    def test_workspace(self):
+        tab = self.launch("infisical_pam_workspace")
+        self.assertNotEqual(tab["block_id"], tab["client_block_id"])
+        blocks = self.rex("block", "ls", "-s", tab["session_id"])
+        self.assertIn("Local client", blocks)
+        self.assertIn("PAM proxy", blocks)
+        self.screen("Search")
+        status = self.rex("block", "call", *self.tab, "program_status")
+        self.assertIn("blocked", status)
+        self.answer("Search", "demo/db")
+        self.answer("Duration", "")
+        self.answer("Audit reason", "")
+        self.check_args("demo/db", "--duration=1h", "--proxy", "--profile=sandbox")
+        self.assertNotIn("blocked", self.rex("block", "call", *self.tab, "program_status"))
+
+    def test_cli_and_literal_input(self):
+        self.launch("infisical_pam", "path=demo/$(echo literal)", "duration=15m", "proxy=true")
+        self.answer("Audit reason", "--help")
+        self.check_args("demo/$(echo literal)", "--duration=15m", "--proxy", "--reason=--help")
+
+    def test_browser(self):
+        tab = self.launch("infisical_pam_accounts")
+        screen = self.screen("demo/bastion")
+        self.assertIn("Unavailable", screen)
+        self.rex("send", *self.tab, "postgres")
+        self.assertNotIn("demo/bastion", self.screen("1 / 3"))
+        self.rex("send-key", *self.tab, "tab")
+        self.screen("Proxy + Shell")
+        self.rex("send-key", *self.tab, "enter")
+        self.screen("Opened demo/db")
+        self.assertIn("PAM · demo/db", self.rex("window", "ls", "-s", tab["session_id"]))
+
+    def test_stars(self):
+        self.launch("infisical_pam_accounts")
+        self.screen("demo/bastion")
+        self.rex("send-key", *self.tab, "ctrl+f")
+        self.screen("★ demo/bastion")
+        self.launch("infisical_pam_favorites")
+        self.assertNotIn("demo/db", self.screen("★ demo/bastion"))
+        self.rex("send-key", *self.tab, "ctrl+f")
+        self.screen("Use Ctrl+F")
+
+    def test_requests(self):
+        self.launch("infisical_pam_requests")
+        self.assertNotIn("demo/db", self.screen("demo/locked"))
+        self.rex("send-key", *self.tab, "enter")
+        self.assertIn("Read only", self.screen("demo/locked"))
+
+    def test_switch(self):
+        first = self.launch("infisical_pam", "path=servers/one")
+        self.screen("Duration")
+        self.launch(*self.tab, "infisical_pam", "path=servers/two")
+        self.screen("Duration")
+        self.launch(*self.tab, "infisical_switch_tabs")
+        self.assertIn("Prompt", self.screen("servers/one"))
+        self.answer("servers/one", "one")
+        for _ in range(50):
+            view = json.loads(self.rex("session", "inspect", first["session_id"], "--json"))
+            if view["active_window_id"] == first["window_id"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual(view["active_window_id"], first["window_id"])
+
+    def test_environment(self):
+        (self.plugin / ".infisical.yaml").write_text("# test only")
+        self.launch("infisical_environment")
+        self.answer("Linked project", str(self.plugin))
+        self.answer("Environment [dev]", "")
+        self.answer("Secret folder", "/demo folder")
+        self.answer("Type open", "open")
+        text = self.screen("STUB_DONE")
+        for arg in ["run", "--env=dev", "--path=/demo folder", "--", "/bin/bash", "--norc"]:
+            self.assertIn(f"arg=<{arg}>", text)
+
+    def test_quick_connect(self):
+        original = self.launch("infisical_pam", "path=demo/bastion")
+        self.screen("Duration")
+        layer = self.launch(*self.tab, "infisical_quick_connect")
+        self.assertIn("layer_id", layer)
+        self.screen("demo/db")
+        self.rex("send", *self.tab, "postgres")
+        self.screen("Proxy + Shell")
+        self.rex("send-key", *self.tab, "enter")
+        for _ in range(60):
+            blocks = self.rex("block", "ls", "-s", original["session_id"])
+            if "Local client" in blocks and "PAM quick connect" not in blocks:
+                break
+            time.sleep(0.05)
+        self.assertIn("Local client", blocks)
+        self.assertNotIn("PAM quick connect", blocks)
+        self.tab = ["-s", original["session_id"], "-b", original["block_id"]]
+        self.assertNotIn("STUB_DONE", self.screen("Duration"))
+
+    def test_quick_escape(self):
+        original = self.launch("infisical_pam", "path=demo/bastion")
+        self.screen("Duration")
+        self.launch(*self.tab, str(self.plugin / "quick.lua"), "--action", "infisical_quick_connect")
+        self.screen("demo/db")
+        self.rex("send-key", *self.tab, "escape")
+        for _ in range(40):
+            blocks = self.rex("block", "ls", "-s", original["session_id"])
+            if "PAM quick connect" not in blocks:
+                break
+            time.sleep(0.05)
+        self.assertNotIn("PAM quick connect", blocks)
+        self.assertNotIn("PAM · demo/db", self.rex("window", "ls", "-s", original["session_id"]))
+
+    def test_native_selection(self):
+        # Let builds with rex.ui validate the menu before simulating the Mac click.
+        original = self.launch("infisical_pam", "path=demo/bastion")
+        script = self.plugin / "picker.lua"
+        script.write_text(f'''
+local native_pick = rex.ui and rex.ui.pick
+rex.ui = {{ pick = function(menu)
+  if native_pick then
+    local answer, why = native_pick(menu)
+    assert(not answer and (why == "no_client" or why == "unsupported"), tostring(why))
+  end
+  assert(#menu.items == 2)
+  assert(menu.items[1].detail == "Direct · MFA")
+  assert(menu.items[2].title == "demo/db")
+  assert(menu.items[2].subtitle == "postgres · Proxy + Shell")
+  return menu.items[2].id
+end }}
+dofile("{self.plugin}/quick.lua")
+''')
+        tab = self.launch(*self.tab, str(script), "--origin", "palette",
+                          "--action", "infisical_quick_connect")
+        self.assertIn("client_block_id", tab)
+        self.assertEqual(original["session_id"], tab["session_id"])
+        self.assertIn("sandbox", self.screen("Duration"))
+
+    def test_cancel(self):
+        self.launch("infisical_pam", "path=demo/bastion")
+        self.screen("Duration")
+        self.rex("send-key", *self.tab, "ctrl+c")
+        self.assertNotIn("STUB_DONE", self.screen("Cancelled"))
+
+    def test_reject_flags(self):
+        self.launch("infisical_pam")
+        self.screen("Search")
+        self.rex("send-key", *self.tab, "ctrl+p")
+        self.answer("Enter a folder", "--help")
+        self.rex("send-key", *self.tab, "ctrl+p")
+        self.assertNotIn("STUB_DONE", self.screen("Search"))
+
+    def test_unavailable(self):
+        self.launch("infisical_pam")
+        self.answer("Search", "locked")
+        self.screen("Unavailable for launch")
+        self.rex("send-key", *self.tab, "ctrl+r")
+        self.assertIn("demo/bastion", self.screen("3 / 3"))
+
+    def test_invalid_port(self):
+        with self.assertRaisesRegex(AssertionError, "65535"):
+            self.launch("infisical_pam", "port=65536")
+
+
+if __name__ == "__main__":
+    unittest.main()

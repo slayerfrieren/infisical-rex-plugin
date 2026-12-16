@@ -1,0 +1,306 @@
+"""Infisical account browser for Rex terminal blocks."""
+import curses as c
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import textwrap
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # python -I excludes the working directory
+import accounts
+import favorites
+import rex_tabs
+
+MODES = ("Connect", "Proxy + Shell", "Proxy")
+DATABASES = {"postgres", "mysql", "mssql", "mongodb", "clickhouse", "redis"}
+ERRORS = (OSError, subprocess.SubprocessError, http.client.HTTPException, ValueError, KeyError, TypeError)
+
+
+def quick_menu():
+    """Only pass picker labels and routing hints to Rex, never CLI output."""
+    profile, caption, rows = accounts.load([])
+    items, workspaces = [], {}
+    for row in rows:
+        if row["blocked"]:
+            continue
+        key = str(len(items) + 1)
+        workspace = row["type"] in DATABASES
+        workspaces[key] = workspace
+        mode = MODES[int(workspace)]
+        detail = " · ".join(filter(None, [row["status"], row["checks"]]))
+        items.append(dict(id=key, title=row["path"], subtitle=row["type"] + " · " + mode, detail=detail))
+    return dict(profile=profile, caption=caption, items=items, workspaces=workspaces)
+
+
+def status(state):
+    sys.stdout.write(f"\033]7501;state={state}:app=infisical\033\\")
+    sys.stdout.flush()
+
+
+def new_tab(path, mode, profile):
+    options = {"path": path}
+    if profile:
+        options["profile"] = profile
+    if mode == "Proxy + Shell":
+        options["workspace"] = True
+    if mode == "Proxy":
+        options["proxy"] = True
+    result = subprocess.run(
+        ["rex", "--autostart=false", "do", "-b", os.environ["REX_BLOCK"],
+         "infisical_pam", "--args", "-", "--json"],
+        input=json.dumps(options), text=True, capture_output=True, timeout=12,
+    )
+    if result.returncode:
+        raise accounts.CatalogError("Rex could not open a tab. Check rex actions and the session.")
+
+
+def colors():
+    if not c.has_colors():
+        return c.A_BOLD, c.A_DIM, c.A_REVERSE, c.A_BOLD, c.A_BOLD
+    c.start_color()
+    c.use_default_colors()
+    for n, (fg, bg) in enumerate([(c.COLOR_CYAN, -1), (c.COLOR_BLUE, -1),
+                                 (c.COLOR_BLACK, c.COLOR_CYAN), (c.COLOR_GREEN, -1),
+                                 (c.COLOR_YELLOW, -1)], 1):
+        c.init_pair(n, fg, bg)
+    return tuple(c.color_pair(n) for n in range(1, 6))
+
+
+def browse(win, view, flags, session=None):
+    quick = view == "--quick"
+    persistent = view != "--pick"
+    tabs = view == "--tabs"
+    requests = view == "--requests"
+    starred = view == "--favorites"
+    heading = {"--tabs": "Open tabs", "--favorites": "Favorites",
+               "--requests": "My pending", "--quick": "Quick connect"}.get(view, "Accounts")
+    c.curs_set(0)
+    if hasattr(c, "set_escdelay"):
+        c.set_escdelay(50)
+    accent, border, active, green, yellow = colors()
+    mode = None if quick else (2 if "--proxy" in flags else 0)
+    rows, profile, caption, query, notice = [], None, "", "", ""
+    reload_list, manual, index = True, False, 0
+    load_error = ""
+
+    def put(y, x, value, style=0, limit=None):
+        room = min(width - x - 1, limit if limit is not None else width)
+        if y < 0 or y >= height or room < 1:
+            return
+        if len(value) > room:
+            value = value[:room-1] + "…"
+        try:
+            win.addstr(y, x, value, style)
+        except c.error:  # resized during drawing
+            pass
+
+    while True:
+        height, width = win.getmaxyx()
+        win.erase()
+        put(0, 1, " INFISICAL ", active | c.A_BOLD)
+        put(0, 13, "PAM  /  " + heading, c.A_BOLD)
+        if width > 54:
+            put(0, max(33, width - len(caption) - 2), caption, accent)
+        elif caption:
+            put(1, 2, caption, c.A_DIM)
+        if reload_list:
+            put(2, 2, "Checking Rex panes…" if tabs else "Loading accounts…", accent)
+            win.refresh()
+            status("working")
+            rows, caption, profile, notice = [], "", None, ""
+            try:
+                if tabs:
+                    rows = rex_tabs.listing(session)
+                    caption = "Current Rex session"
+                    for row in rows:
+                        row.update(template="", blocked="", checks="", maximum=None, expiry=None,
+                                   description=row["endpoint"] or "Local process status only.")
+                    if not rows:
+                        notice = "No PAM panes in this session. Esc closes."
+                else:
+                    profile, caption, rows = accounts.load(flags)
+                    for row in rows:
+                        row["star"] = favorites.marker(profile, row).is_file()
+                    if requests:
+                        rows = [row for row in rows if row["pending"]]
+                    if not rows:
+                        notice = "No pending requests." if requests else "No accessible accounts."
+            except accounts.CatalogError as exc:
+                notice = str(exc)
+            except ERRORS:
+                notice = "Could not read Rex panes." if tabs else "Check your network and CLI profile."
+            load_error, notice = notice, ""
+            status("blocked:kind=question")
+            reload_list, index = False, 0
+            continue
+
+        terms = query.casefold().split() if not manual else []
+        visible = [a for a in rows if (not starred or a["star"]) and all(t in " ".join(
+            [a["path"], a["type"], a["status"], a["template"]]).casefold() for t in terms)]
+        index = max(0, min(index, len(visible) - 1))
+        current = visible[index] if visible and not manual else None
+        count = f"{len(visible)} / {len(rows)}"
+        tail = query[-max(1, width - len(count) - 15):]
+        put(2, 2, ("Path    " if manual else "Search  ") + tail + "▏", accent | c.A_BOLD,
+            width - len(count) - 5)
+        put(2, width - len(count) - 2, count, c.A_DIM)
+        split = width >= 80 and height >= 18
+        end = max(51, int(width * 0.62)) if split else width - 1
+        compact = end < 56
+        capacity = max(1, height - (9 if split else 11))
+        start = max(0, min(index - capacity // 2, len(visible) - capacity))
+        put(4, 2, "TAB" if tabs else "ACCOUNT", c.A_DIM)
+        if not compact:
+            put(4, end - 27, "TYPE", c.A_DIM)
+        put(4, end - 13, "PROCESS" if tabs else "ACCESS", c.A_DIM)
+        if manual:
+            put(5, 2, "Enter a folder/account path.", yellow)
+        elif not visible:
+            empty = "No matches" if query else "No results"
+            if starred and not query:
+                empty = "Use Ctrl+F in Browse accounts to star an account."
+            put(5, 2, empty, c.A_DIM)
+        else:
+            for i, a in enumerate(visible[start:start+capacity], start):
+                y = 5 + i - start
+                selected = i == index
+                style = active | c.A_BOLD if selected else 0
+                if selected:
+                    put(y, 1, " " * (end - 2), active)
+                put(y, 2, ("★ " if a.get("star") else "") + a["path"], style, end - (16 if compact else 30))
+                if not compact:
+                    put(y, end - 27, a["type"], style or c.A_DIM, 13)
+                tone = green if a["status"] in ("Direct", "Granted") else yellow
+                put(y, end - 13, a["status"], style or tone, 11)
+
+        if current:
+            a = current
+            info = a["blocked"] or a["description"]
+            checks = a["checks"] or "None listed"
+            if split:
+                for y in range(4, height - 4):
+                    put(y, end, "│", border)
+                x = end + 2
+                put(4, x, "PANE DETAILS" if tabs else "ACCOUNT DETAILS", accent | c.A_BOLD)
+                details = [(a["path"], c.A_BOLD), (" · ".join(filter(None, [a["type"], a["template"]])), c.A_DIM),
+                           ("", 0), ("Access   " + a["status"], 0), ("Checks   " + checks, 0)]
+                if a["maximum"]:
+                    details.append((f"Limit    {a['maximum'] // 60} min", 0))
+                if a["expiry"]:
+                    details.append(("Expires  " + a["expiry"], 0))
+                details += [("", 0), (info, yellow if a["blocked"] else 0)]
+                if tabs:
+                    details = [(a["path"], c.A_BOLD), (a["type"], c.A_DIM), (a["status"], 0),
+                               (info, accent), ("Pane " + a["id"][-8:], c.A_DIM)]
+                y = 5
+                for entry, style in details:
+                    for line in textwrap.wrap(entry, width - x - 2) or [""]:
+                        if y < height - 4:
+                            put(y, x, line, style)
+                        y += 1
+            else:
+                put(height-6, 2, f'{a["type"]} · {a["path"]}', accent)
+                put(height-5, 2, info if tabs else a["blocked"] or "Checks   " + checks,
+                    yellow if a["blocked"] else 0)
+        selected_mode = mode if mode is not None else int(bool(current and current["type"] in DATABASES))
+        action = "Enter   " + MODES[selected_mode] + (" in new tab" if persistent else "")
+        if current and current["blocked"]:
+            action = "Unavailable for launch"
+        if not current and not manual:
+            action = "Type to filter or Ctrl+P for a path"
+        if tabs:
+            action = "Enter   Focus pane" if current else "Esc   Close"
+        elif requests:
+            action = "Read only   Ctrl+R to check for updates"
+        elif starred and not current and not manual:
+            action = "Esc   Close"
+        message = notice or (load_error if not manual else "")
+        put(height-3, 2, message or action, yellow if message else accent | c.A_BOLD)
+        hints = "↑↓ Move  ^R Refresh  Esc Back"
+        if not tabs and not requests:
+            hints = "↑↓ Move  " + ("Tab Mode  " if persistent else "") + "^F Star  ^R Refresh  ^P Path  Esc Back"
+        if width < len(hints)+4:
+            hints = "^R Reload  Esc Back" if tabs or requests else "↵ Open  ^F Star  ^R Reload  Esc Back"
+        put(height-2, 2, hints, c.A_DIM)
+        win.refresh()
+        key = win.get_wch()
+        if key == c.KEY_RESIZE:
+            continue
+        if key == "\x1b":
+            if not query and not manual:
+                return None
+            query, manual, index = "", False, 0
+        elif key == "\x12":
+            reload_list, manual, query = True, False, ""
+        elif key == "\x06" and current and not (tabs or requests):
+            try:
+                current["star"] = favorites.toggle(profile, current)
+            except OSError:
+                notice = "Could not save favorite. Check your config directory."
+                continue
+        elif key == "\x10" and not (tabs or requests):
+            manual, query = not manual, ""
+        elif key == "\t" and persistent and not (tabs or requests):
+            mode = (selected_mode + 1) % len(MODES)
+        elif key in (c.KEY_UP, c.KEY_DOWN, c.KEY_NPAGE, c.KEY_PPAGE):
+            index += {c.KEY_UP: -1, c.KEY_DOWN: 1, c.KEY_NPAGE: capacity, c.KEY_PPAGE: -capacity}[key]
+        elif key in (c.KEY_BACKSPACE, "\x7f", "\b", "\x15"):
+            query, index = ("" if key == "\x15" else query[:-1]), 0
+        elif key in ("\n", "\r", c.KEY_ENTER):
+            if requests:
+                continue
+            if tabs:
+                if current:
+                    try:
+                        rex_tabs.focus(session, current["id"])
+                        return None
+                    except (accounts.CatalogError, *ERRORS):
+                        notice = "Pane unavailable. Ctrl+R to refresh."
+                continue
+            if not manual and (not current or current["blocked"]):
+                continue
+            path = query.strip() if manual else current["path"]
+            if not path or path.startswith("-") or "/" not in path:
+                notice = "Enter a folder/account path."
+                continue
+            if not persistent:
+                return path, profile
+            try:
+                new_tab(path, MODES[selected_mode], profile)
+                if quick:
+                    return None
+                notice = "Opened " + path + "  ·  Ctrl+R refreshes access status"
+            except (accounts.CatalogError, *ERRORS):
+                notice = "Check your Rex tabs before retrying. Launch could not be confirmed."
+        elif isinstance(key, str) and key.isprintable():
+            query, index = query + key, 0
+        if key not in ("\r", "\n", c.KEY_ENTER):
+            notice = ""
+
+
+def main(args):
+    if args[0] == "--menu":
+        try:
+            print(json.dumps(quick_menu(), ensure_ascii=False))
+        except (accounts.CatalogError, *ERRORS):
+            raise SystemExit(1)
+        return
+    duration, flags = args[1], args[2:]
+    try:
+        choice = c.wrapper(browse, args[0], flags, duration if args[0] == "--tabs" else None)
+    except KeyboardInterrupt:
+        choice = None
+    finally:
+        status("clear")
+    if choice:
+        path, profile = choice
+        if profile and not any(f.startswith("--profile=") for f in flags):
+            flags.append("--profile=" + profile)
+        os.execv("/bin/bash", ["bash", str(HERE / "pam.sh"), path, duration, *flags])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

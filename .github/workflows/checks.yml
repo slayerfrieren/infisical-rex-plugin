@@ -1,0 +1,15 @@
+name: Checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m compileall -q .
+      - run: python3 -m unittest discover -s tests -p 'test_accounts.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_tabs.py' -v
+      - run: shellcheck pam.sh environment.sh

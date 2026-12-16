@@ -1,0 +1,113 @@
+# Infisical for Rex
+
+Search Infisical PAM accounts, start connections and switch between them without leaving [Rex](https://www.superlogical.com/rex). The plugin combines Rex palette actions and floating panes with a keyboard-driven terminal browser. It also includes a separate environment shell for linked Infisical projects.
+
+Community project for macOS. Requires Rex, the [Infisical CLI](https://infisical.com/docs/cli/reference), Python 3.9+ with curses and Bash. No Python packages to install.
+
+```text
+ INFISICAL   PAM  /  Accounts                                sandbox / Demo
+
+ Search  postgres                                                     2 / 5
+
+ ACCOUNT                       TYPE        ACCESS       │ ACCOUNT DETAILS
+ ★ staging/reports             postgres    Direct       │ staging/reports
+   production/analytics        postgres    Approval     │ postgres · Reporting
+                                                       │
+                                                       │ Access   Direct
+                                                       │ Checks   MFA
+
+ Enter   Connect in new tab
+ ↑↓ Move  Tab Mode  ^F Star  ^R Refresh  ^P Path  Esc Back
+```
+
+## Install
+
+Clone on the host running your Rex server. Review the code before loading it. The plugin runs with your user's permissions.
+
+```sh
+git clone https://github.com/slayerfrieren/infisical-rex-plugin.git ~/infisical-rex-plugin
+infisical profile current
+infisical pam access --help
+```
+
+If necessary, sign in with `infisical login`. Confirm your profile and organization. PAM starts in your home directory, so a profile binding in another directory will not follow you.
+
+Add these lines once to `~/.config/rex/init.lua` or your custom Rex config.
+
+```lua
+local pam = dofile(os.getenv("HOME") .. "/infisical-rex-plugin/infisical.lua")
+pam.shortcuts("cmd+shift+k")
+```
+
+Run `rex config check && rex config reload`. Verify the actions with `rex actions | grep infisical`. To change the prefix, edit the shortcut string. Omit the second line for basic palette actions only.
+
+## Keyboard shortcuts
+
+Press **⌘⇧K**, release it, then press one letter. Esc cancels. Each shortcut leaves the mode automatically. All six actions are also searchable under **Infisical** in the Rex palette when shortcuts are enabled.
+
+| Key | Action | Behavior |
+|---|---|---|
+| A | Quick Connect | Search in a native picker or floating browser. SSH opens in a terminal. Common databases get a proxy and shell side by side. |
+| B | Browse accounts | Keep a searchable list in its own tab and open connections in other tabs. |
+| S | Switch tabs | Focus a PAM terminal in this Rex session, including prompts and finished tabs. |
+| R | My pending requests | Read-only list of visible accounts with a pending session request. Ctrl+R refreshes. |
+| F | Favorites | Browse accounts starred with Ctrl+F in the active profile. |
+| E | Environment shell | Choose a linked project directory, environment and folder. Type `open` to start Bash with the selected secrets. |
+
+### Connecting
+
+Try **B** and type part of a path, type, template or access status. For example, `postgres approval` filters for PostgreSQL accounts requiring approval. Move with the arrow keys or Page Up and Page Down. Widen the pane for account details.
+
+| Key | Action |
+|---|---|
+| Enter | Open the selected account or focus a selected pane |
+| Tab | Cycle Connect, Proxy + Shell and Proxy where available |
+| Ctrl+F | Star or unstar a selected account |
+| Ctrl+R | Reload the current view |
+| Ctrl+P | Toggle manual path entry, including when account discovery fails |
+| Ctrl+U | Clear input |
+| Esc | Clear the search, leave manual entry or close the browser |
+
+Review the account, choose a duration (default `1h`) and enter an audit reason if needed. Enter at the reason prompt invokes `infisical pam access`. Ctrl+C cancels before submission. Infisical enforces its policies and handles authentication.
+
+The **Connect**, **Start SSH proxy** and **Proxy + Shell** palette actions open a picker inside the connection tab. For a proxy, wait for the CLI's instructions and use your own client. The right-hand shell is independent. Closing it does not stop the proxy. Stop the proxy explicitly when finished.
+
+### Environment shell
+
+Use a trusted directory linked by `.infisical.yaml` or `.infisical.json`. This flow uses the project's CLI context. It defaults to `dev` and `/`. The shell and its children receive the selected secrets. Avoid printing the environment. Exit the shell and stop any background processes when finished.
+
+### Optional saved actions
+
+In addition to local stars, you can declare named palette actions in your private Rex config. Add these after the import and reload.
+
+```lua
+pam.favorite("bastion", "Dev bastion", {
+  path = "servers/dev-bastion", duration = "30m",
+})
+pam.favorite("reporting", "Reporting database", {
+  path = "databases/reporting", profile = "sandbox", org = "example",
+  workspace = true, port = 15432,
+})
+```
+
+Use a unique lowercase identifier with digits or underscores. The IDs `accounts`, `favorites`, `requests`, `proxy` and `workspace` are reserved. Use `target` for a multi-host account, `proxy = true` for one proxy pane or `workspace = true` for a proxy and shell. Omit `port` for automatic assignment.
+
+### From a Rex terminal
+
+```sh
+rex do -b "$REX_BLOCK" infisical_pam_accounts
+rex do -b "$REX_BLOCK" infisical_pam path=servers/dev-bastion duration=30m
+rex do -b "$REX_BLOCK" infisical_pam path=databases/reporting workspace=true
+```
+
+## Compatibility and privacy
+
+The browser uses the CLI's signed-in user token in memory for the paginated `GET /api/v1/pam/accounts/accessible` endpoint. Listing needs an HTTPS profile and a compatible Infisical deployment. The CLI handles the connection. Stars use empty files named by a hash of the profile and account ID in `$XDG_CONFIG_HOME/infisical-rex/favorites` (default `~/.config/infisical-rex/favorites`).
+
+Use a private Rex session. Account metadata and terminal content may be visible to connected clients. See [Security](SECURITY.md) before using real infrastructure.
+
+Tested on macOS with Rex build `2db882` and 1.0.1. CLI 0.44.13 was used for discovery. Access and environment injection tests use fictional data. See [Rex integration notes](REX-UX.md) for feature detection and limitations.
+
+To uninstall, remove the Lua import and related config lines, check and reload Rex, then remove the checkout. Local stars are independent of the checkout.
+
+[Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
