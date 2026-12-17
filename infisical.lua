@@ -4,7 +4,9 @@ local directory = assert(source:match("^(.+)/[^/]+$"), "Load infisical.lua from 
 local fields = {
   path = "string?", duration = "string?", profile = "string?", org = "string?",
   target = "string?", port = "number?", proxy = "boolean?", workspace = "boolean?",
+  client = "string?", account_id = "string?", fresh = "boolean?",
 }
+local clients = { psql = true, ["redis-cli"] = true, mongosh = true }
 
 local function validate(options)
   for key, value in pairs(options) do
@@ -22,17 +24,66 @@ local function validate(options)
   if options.path then
     assert(not options.path:match("^%-"), "Expected a PAM account path, not a flag")
   end
+  if options.client then
+    assert(clients[options.client], "Expected psql, redis-cli or mongosh")
+    assert(options.path and not options.workspace, "A database client needs a path and replaces the shell")
+  end
+end
+
+-- Rex keeps these IDs in the action's Lua state until a config reload. A title
+-- alone cannot establish which profile, account or connection mode a pane uses.
+local recent, order = {}, {}
+local function remember(key, tab)
+  -- Limit retained account metadata even on long-running Rex servers.
+  for i, previous in ipairs(order) do
+    if previous == key then table.remove(order, i) break end
+  end
+  table.insert(order, key)
+  if #order > 128 then recent[table.remove(order, 1)] = nil end
+  recent[key] = { block_id = tab.block_id, client_block_id = tab.client_block_id }
+end
+
+local function pane_key(session, options)
+  if not (session and options.profile and options.path and options.account_id) then return end
+  return rex.json.encode({session, options.profile, options.org or "", options.account_id,
+    options.path, options.target or "", options.port or 0, options.duration or "",
+    options.client or (options.workspace and "shell") or (options.proxy and "proxy") or "access"})
+end
+
+local function live(session, id)
+  local process, err = rex.call("block.method", {
+    session_id = session, block_id = id, method = "process",
+  })
+  return not err and process and process.child and not process.last_exit
+end
+
+local function resume(session, key)
+  local entry = recent[key]
+  if not entry then return end
+  if live(session, entry.block_id) and (not entry.client_block_id or live(session, entry.client_block_id)) then
+    local _, err = rex.session.focus_block{ session_id = session, block_id = entry.block_id }
+    if not err then
+      return { session_id = session, block_id = entry.block_id,
+               client_block_id = entry.client_block_id, reused = true }
+    end
+  end
+  recent[key] = nil
 end
 
 local function open_tab(ctx, options, name, view)
   validate(options)
+  local key = pane_key(ctx.session_id, options)
+  if key and not options.fresh then
+    local existing = resume(ctx.session_id, key)
+    if existing then return existing end
+  end
   local command = { "/bin/bash", directory .. "/pam.sh", options.path or "", options.duration or "" }
   for _, key in ipairs({ "profile", "org", "target", "port" }) do
     if options[key] then
       table.insert(command, "--" .. key .. "=" .. tostring(options[key]))
     end
   end
-  local proxy = options.proxy or options.workspace
+  local proxy = options.proxy or options.workspace or options.client
   if proxy then table.insert(command, "--proxy") end
   local browser = view and view ~= "--environment"
   if browser then
@@ -51,7 +102,14 @@ local function open_tab(ctx, options, name, view)
       exit = { on_completion = view ~= nil },
     },
   }
-  if options.workspace then
+  if options.client then
+    layout = rex.layout.horizontal(0.45, layout, rex.layout.block{
+      flavor = shell, label = options.client,
+      options = { cwd = home, exit = { on_completion = false }, command = {
+        "python3", "-I", "-B", directory .. "/db_client.py", options.client,
+      } },
+    })
+  elseif options.workspace then
     layout = rex.layout.horizontal(0.45, layout, rex.layout.block{
       flavor = shell, label = "Local client", options = { cwd = home },
     })
@@ -80,10 +138,13 @@ local function open_tab(ctx, options, name, view)
       rex.client.queue("session.select", { session_id = session_id })
     end
   end
-  return {
+  local tab = {
     session_id = session_id, window_id = result.window_id,
     block_id = result.block_ids[1], client_block_id = result.block_ids[2],
   }
+  key = pane_key(session_id, options)
+  if key then remember(key, tab) end
+  return tab
 end
 
 rex.action{

@@ -25,6 +25,11 @@ class PamTests(unittest.TestCase):
         shutil.copy(ROOT / "accounts.py", plugin)
         shutil.copy(ROOT / "favorites.py", plugin)
         shutil.copy(ROOT / "rex_tabs.py", plugin)
+        (plugin / "db_client.py").write_text(
+            f'import os\nos.environ["PATH"] = "{root}"\nos.environ["REX_SERVER"] = "unix://{root}/rex.sock"\n'
+            + (ROOT / "db_client.py").read_text()
+        )
+        (root / "psql").symlink_to("/usr/bin/false")
         shutil.copy(ROOT / "browser.py", plugin / "tui.py")
         (root / "python3").symlink_to(shutil.which("python3"))
         (root / "rex").symlink_to(shutil.which("rex"))
@@ -157,6 +162,57 @@ pam.favorite("db", "Demo DB", {{
         self.screen("Opened demo/db")
         self.assertIn("PAM · demo/db", self.rex("window", "ls", "-s", tab["session_id"]))
 
+    def test_browser_client(self):
+        browser = self.launch("infisical_pam_accounts")
+        self.screen("demo/bastion")
+        self.rex("send", *self.tab, "postgres")
+        self.screen("1 / 3")
+        for mode in ("Proxy + Shell", "Proxy + psql"):
+            self.rex("send-key", *self.tab, "tab")
+            self.screen(mode)
+        self.rex("send-key", *self.tab, "enter")
+        self.screen("Opened demo/db")
+        self.rex("send-key", *self.tab, "enter")
+        self.screen("Focused demo/db")
+        self.rex("send-key", *self.tab, "ctrl+n")
+        self.screen("Opened demo/db")
+        self.assertEqual(self.rex("block", "ls", "-s", browser["session_id"]).count("psql"), 2)
+
+    def test_database_pane(self):
+        tab = self.launch("infisical_pam", "path=demo/db", "client=psql")
+        proxy = self.tab
+        self.tab = ["-s", tab["session_id"], "-b", tab["client_block_id"]]
+        self.screen("Waiting for PAM")
+        client = self.tab
+        self.tab = proxy
+        self.answer("Duration", "")
+        self.answer("Audit reason", "")
+        self.check_args("demo/db", "--duration=1h", "--proxy")
+        self.tab = client
+        self.screen("PAM stopped")
+
+    def test_reuse_only_live_matching_tabs(self):
+        args = ["infisical_pam", "path=demo/bastion", "account_id=a", "profile=sandbox"]
+        first = self.launch(*args)
+        self.screen("Duration")
+        for other in (args + ["proxy=true"], args[:-1] + ["profile=another"],
+                      args[:2] + ["account_id=b", "profile=sandbox"]):
+            self.assertNotEqual(first["block_id"], self.launch(*self.tab, *other)["block_id"])
+        again = self.launch(*self.tab, *args)
+        self.assertTrue(again["reused"])
+        self.assertEqual(first["block_id"], again["block_id"])
+        self.rex("send-key", *self.tab, "ctrl+c")
+        self.screen("Cancelled")
+        for _ in range(40):
+            if json.loads(self.rex("block", "call", *self.tab, "process")).get("last_exit") is not None:
+                break
+            time.sleep(0.05)
+        self.assertNotEqual(first["block_id"], self.launch(*self.tab, *args)["block_id"])
+
+    def test_invalid_client(self):
+        with self.assertRaisesRegex(AssertionError, "Expected psql"):
+            self.launch("infisical_pam", "path=demo/db", "client=bash")
+
     def test_stars(self):
         self.launch("infisical_pam_accounts")
         self.screen("demo/bastion")
@@ -243,11 +299,12 @@ rex.ui = {{ pick = function(menu)
     local answer, why = native_pick(menu)
     assert(not answer and (why == "no_client" or why == "unsupported"), tostring(why))
   end
-  assert(#menu.items == 2)
+  assert(#menu.items == 3)
   assert(menu.items[1].detail == "Direct · MFA")
   assert(menu.items[2].title == "demo/db")
   assert(menu.items[2].subtitle == "postgres · Proxy + Shell")
-  return menu.items[2].id
+  assert(menu.items[3].subtitle == "postgres · Proxy + psql")
+  return menu.items[3].id
 end }}
 dofile("{self.plugin}/quick.lua")
 ''')

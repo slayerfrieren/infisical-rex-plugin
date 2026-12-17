@@ -13,6 +13,7 @@ class TabsTests(unittest.TestCase):
             {"ports": [port, dict(port, port=4124)]},
             {"ports": [dict(port, address="0.0.0.0")]},
             {"ports": [dict(port, pid=45)]},
+            {"ports": [dict(port, port=True)]},
         ]:
             self.assertEqual(rex_tabs.endpoint(report, 12), "")
 

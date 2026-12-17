@@ -51,9 +51,7 @@ local function quick(ctx)
   if not id then return overlay(ctx) end
   local choice = menu.items[tonumber(id)]
   if not choice or choice.id ~= id then error("Unknown PAM selection", 0) end
-  return rex.invoke("infisical_pam", {
-    path = choice.title, profile = menu.profile, workspace = menu.workspaces[id] == true,
-  })
+  return rex.invoke("infisical_pam", menu.targets[id])
 end
 
 rex.action{
