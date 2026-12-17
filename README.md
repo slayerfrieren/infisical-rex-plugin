@@ -2,10 +2,11 @@
 
 Search Infisical PAM accounts, start connections and switch between them without leaving [Rex](https://www.superlogical.com/rex). The plugin combines Rex palette actions and floating panes with a keyboard-driven terminal browser. It also includes a separate environment shell for linked Infisical projects.
 
-Community project for macOS. Requires Rex, the [Infisical CLI](https://infisical.com/docs/cli/reference), Python 3.9+ with curses and Bash. No Python packages to install.
+Community project for macOS. Requires Rex, the [Infisical CLI](https://infisical.com/docs/cli/reference), Python 3.9+ with curses and Bash. No Python packages to install. Build the optional Go browser with Go 1.26 or newer.
 
 ```text
- INFISICAL   PAM  /  Accounts                                sandbox / Demo
+ // INFISICAL  PAM                                          sandbox / Demo
+ ← [Accounts]  Sessions  Requests  Favorites →
 
  Search  postgres                                                     2 / 5
 
@@ -17,8 +18,12 @@ Community project for macOS. Requires Rex, the [Infisical CLI](https://infisical
                                                        │ Checks   MFA
 
  Enter   Connect
- ↑↓ Move  Tab Mode  ^N New  ^F Star  ^R Refresh  ^P Path  Esc Back
+ Tab Mode  ? Help  Esc Back  ^F Star  ^N New  ^T Type  ^G Folder  ^R Refresh
 ```
+
+## Try the Go browser offline
+
+From a checkout, run `go run ./cmd/infisical-rex --demo`. The first build downloads Go dependencies. The demo uses fictional accounts and in-memory favorites. It works without Rex or an Infisical login and never opens a connection.
 
 ## Install
 
@@ -29,6 +34,15 @@ git clone https://github.com/slayerfrieren/infisical-rex-plugin.git ~/infisical-
 infisical profile current
 infisical pam access --help
 ```
+
+To use the Bubble Tea browser in Rex, build it in the checkout on the Rex host.
+
+```sh
+cd ~/infisical-rex-plugin
+go build -trimpath -o bin/infisical-rex ./cmd/infisical-rex
+```
+
+Rebuild after updating the checkout. New browser panes use this binary when present. Move it out of `bin/` to return to curses. Python still handles the catalog, the one-shot picker and connection helpers.
 
 If necessary, sign in with `infisical login`. Confirm your profile and organization. PAM starts in your home directory, so a profile binding in another directory will not follow you.
 
@@ -53,6 +67,14 @@ Press **⌘⇧K**, release it, then press one letter. Esc cancels. Each shortcut
 | R | My pending requests | Read-only list of visible accounts with a pending session request. Ctrl+R refreshes. |
 | F | Favorites | Browse accounts starred with Ctrl+F in the active profile. |
 | E | Environment shell | Choose a linked project directory, environment and folder. Type `open` to start Bash with the selected secrets. |
+
+### Go browser
+
+Open **⌘⇧K**, then **B**. Use **←** and **→** to switch between Accounts, Sessions, Requests and Favorites. Search while the catalog loads. Sessions shows local PAM panes in the current Rex session. Enter focuses the selected pane. Requests is read-only.
+
+- **Ctrl+T** cycles resource types. **Ctrl+G** cycles folders in account views. Combine both with search. Esc clears the query, then filters.
+- **?** shows shortcuts. Set `INFISICAL_REX_REDUCED_MOTION=1` in the Rex host environment to turn off loading animation.
+- **Ctrl+R** fetches a fresh snapshot and clears filters. A live process alone does not establish an active grant.
 
 ### Connecting
 

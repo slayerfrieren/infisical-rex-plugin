@@ -6,6 +6,14 @@ The plugin uses [custom Rex actions](https://www.superlogical.com/rex/docs/custo
 
 `pam.shortcuts()` loads Quick Connect and the switcher. It also registers a [one-shot mode](https://www.superlogical.com/rex/docs/customize/key-modes). The prefix defaults to Cmd+Shift+K. Change it if it conflicts with another binding.
 
+## Browser runtime
+
+The full browser, standalone Favorites and Requests views, floating Quick Connect and tab switcher run in Bubble Tea when `bin/infisical-rex` is present. Lua continues to create blocks. The native picker and the one-shot in-tab picker keep their existing paths. With no binary, all terminal views use curses.
+
+The Go model issues one asynchronous operation at a time through `browser.py --bridge`. Each child exchanges one JSON request and response over pipes. Python keeps the existing catalog, hashed favorites, pane lookup and launch code. The model receives display data and routing fields. The bridge never returns the CLI token. The full Sessions view uses the Rex block ID to resolve its session even when the server omits `REX_SESSION`.
+
+The browser accepts search input during discovery and ignores launch keys while an operation is pending. Animation stops when the operation completes. Narrow terminals show compact details below the list. A pane at least 80 columns by 18 rows shows the side panel.
+
 ## Quick Connect
 
 An action invoked from a key or palette uses [rex.ui.pick](https://www.superlogical.com/rex/docs/customize/custom-ui) when available. Rows show account paths, types, suggested layouts, approval state and checks. The native picker omits unavailable accounts. The full browser shows disabled reasons and supports manual paths.

@@ -20,6 +20,9 @@ class PamTests(unittest.TestCase):
         root = Path(temp.name)
         plugin = root / "plugin with spaces"
         plugin.mkdir()
+        if os.environ.get("TEST_GO_BROWSER") == "1":
+            (plugin / "bin").mkdir()
+            shutil.copy(ROOT / "bin/infisical-rex", plugin / "bin")
         shutil.copy(ROOT / "infisical.lua", plugin)
         shutil.copy(ROOT / "quick.lua", plugin)
         shutil.copy(ROOT / "accounts.py", plugin)
@@ -161,6 +164,26 @@ pam.favorite("db", "Demo DB", {{
         self.rex("send-key", *self.tab, "enter")
         self.screen("Opened demo/db")
         self.assertIn("PAM · demo/db", self.rex("window", "ls", "-s", tab["session_id"]))
+
+    @unittest.skipUnless(os.environ.get("TEST_GO_BROWSER") == "1", "Go browser only")
+    def test_go_navigation(self):
+        self.launch("infisical_pam_accounts")
+        self.screen("demo/bastion")
+        self.rex("send-key", *self.tab, "ctrl+t")
+        self.assertNotIn("demo/db", self.screen("1 / 3"))
+        self.rex("send-key", *self.tab, "escape")
+        self.screen("3 / 3")
+        self.rex("send-key", *self.tab, "left")
+        self.screen("Use Ctrl+F")
+        self.rex("send-key", *self.tab, "left")
+        self.assertIn("demo/locked", self.screen("Read only"))
+        self.rex("send-key", *self.tab, "left")
+        self.screen("No PAM panes")
+        self.rex("send-key", *self.tab, "left")
+        self.screen("demo/db")
+        self.rex("send-key", *self.tab, "ctrl+p")
+        self.answer("Enter a folder", "demo/manual")
+        self.screen("Opened demo/manual")
 
     def test_browser_client(self):
         browser = self.launch("infisical_pam_accounts")

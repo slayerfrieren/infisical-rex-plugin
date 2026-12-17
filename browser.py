@@ -311,7 +311,50 @@ def browse(win, view, flags, session=None):
             notice = ""
 
 
+def bridge(request):
+    """Single operation over private stdin/stdout pipes. Never forward CLI output."""
+    operation = request["op"]
+    if operation == "catalog":
+        profile, caption, rows = accounts.load([])
+        for row in rows:
+            row["star"] = favorites.marker(profile, row).is_file()
+            row["modes"] = modes(row)
+            row["database"] = row["type"] in DATABASES
+        return dict(profile=profile, caption=caption, rows=rows)
+    if operation == "panes":
+        session = rex_tabs.rex("block", "inspect", os.environ["REX_BLOCK"], "--json")["session_id"]
+        return dict(session=session, caption="Current Rex session", rows=rex_tabs.listing(session))
+    if operation == "focus":
+        rex_tabs.focus(request["session"], request["id"])
+        return {}
+    if operation == "star":
+        return dict(star=favorites.toggle(request["profile"], {"id": request["id"]}))
+    if operation == "open":
+        row = {"id": request["id"], "type": request["type"]} if request.get("id") else None
+        if request["mode"] not in modes(row):
+            raise accounts.CatalogError("Choose a supported connection mode.")
+        options = launch_options(request["path"], request["mode"], request.get("profile"), row)
+        if request.get("fresh"):
+            options["fresh"] = True
+        return dict(reused=bool(new_tab(options).get("reused")))
+    raise ValueError("Unknown operation")
+
+
 def main(args):
+    if args[0] == "--bridge":
+        try:
+            response = bridge(json.load(sys.stdin))
+        except accounts.CatalogError as exc:
+            response = {"error": str(exc)}
+        except ERRORS:
+            response = {"error": "Could not complete the operation. Check your profile and Rex session."}
+        print(json.dumps(response))
+        return
+    binary = HERE / "bin" / "infisical-rex"
+    if (args[0] in ("--browse", "--tabs", "--requests", "--favorites", "--quick")
+            and binary.is_file() and os.access(binary, os.X_OK)):
+        os.execv(binary, [str(binary), args[0]])
+
     if args[0] == "--menu":
         try:
             print(json.dumps(quick_menu(), ensure_ascii=False))
