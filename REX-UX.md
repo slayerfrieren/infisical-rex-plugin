@@ -12,7 +12,17 @@ An action invoked from a key or palette uses [rex.ui.pick](https://www.superlogi
 
 On older servers, the plugin floats a terminal over the originating pane. CLI launches always use this overlay. A failed or empty catalog, more than 2,000 items or an unsupported prompt also falls back to the overlay. Cancelling the native prompt ends the action. The overlay closes after opening a named tab. It never enters text into the originating shell.
 
-PostgreSQL, MySQL, MS SQL, MongoDB, ClickHouse and Redis default to Proxy + Shell. Tab overrides the suggestion in the overlay. Connection prompts always run in the new tab. Database clients are not started automatically.
+PostgreSQL, MySQL, MS SQL, MongoDB, ClickHouse and Redis default to Proxy + Shell. Tab overrides the suggestion in the overlay. PostgreSQL, Redis and MongoDB also offer an explicit client choice. The native picker shows that choice as another row. A new request always prompts in the proxy or access tab.
+
+## Returning to a connection
+
+Lua tracks up to 128 recent launches in memory. A match requires the same session, profile, account ID, path, mode and supplied connection options. Duration entered later in a prompt is outside this lookup. A new launch with Ctrl+N replaces the remembered entry and leaves the previous tab open. Use the switcher to reach earlier tabs.
+
+Rex checks for a live process in each associated pane before focusing the access or proxy pane. A missing or finished pane triggers a new layout. Manual paths, unscoped actions and tabs opened before a config reload do not participate.
+
+## Database handoff
+
+Both panes start in a single horizontal layout, including when Rex creates a new session. The client helper finds the proxy alongside its own block, then follows that exact block ID even if focus moves. It starts the selected client only after finding one loopback listener owned by the Infisical child and rechecking the PID. The helper uses Rex terminal port metadata when available and falls back to a PID-scoped macOS `lsof` query if the call fails. A listener by itself does not confirm a grant or database readiness.
 
 ## Switcher
 

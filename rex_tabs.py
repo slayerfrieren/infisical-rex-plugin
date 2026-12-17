@@ -22,7 +22,7 @@ def endpoint(report, pid):
     item = listeners[0]
     host = {"127.0.0.1": "127.0.0.1", "::1": "[::1]"}.get(item.get("address"))
     port = item.get("port")
-    return f"{host}:{port}" if host and isinstance(port, int) and 0 < port <= 65535 else ""
+    return f"{host}:{port}" if host and type(port) is int and 0 < port <= 65535 else ""
 
 
 def describe(session, block):

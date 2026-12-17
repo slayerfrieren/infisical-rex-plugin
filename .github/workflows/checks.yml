@@ -12,4 +12,5 @@ jobs:
       - run: python3 -m compileall -q .
       - run: python3 -m unittest discover -s tests -p 'test_accounts.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_tabs.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_db_client.py' -v
       - run: shellcheck pam.sh environment.sh

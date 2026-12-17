@@ -11,6 +11,7 @@ import textwrap
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # python -I excludes the working directory
 import accounts
+from db_client import CLIENTS
 import favorites
 import rex_tabs
 
@@ -19,20 +20,42 @@ DATABASES = {"postgres", "mysql", "mssql", "mongodb", "clickhouse", "redis"}
 ERRORS = (OSError, subprocess.SubprocessError, http.client.HTTPException, ValueError, KeyError, TypeError)
 
 
+def modes(row):
+    client = CLIENTS.get(row["type"]) if row else None
+    return ("Connect", "Proxy + Shell", "Proxy + " + client, "Proxy") if client else MODES
+
+
+def launch_options(path, mode, profile, row=None):
+    options = {"path": path}
+    if profile:
+        options["profile"] = profile
+    if row:
+        options["account_id"] = row["id"]
+    if mode == "Proxy + Shell":
+        options["workspace"] = True
+    elif mode == "Proxy":
+        options["proxy"] = True
+    elif mode != "Connect":
+        options["client"] = CLIENTS[row["type"]]
+    return options
+
+
 def quick_menu():
     """Only pass picker labels and routing hints to Rex, never CLI output."""
     profile, caption, rows = accounts.load([])
-    items, workspaces = [], {}
+    items, targets = [], {}
     for row in rows:
         if row["blocked"]:
             continue
-        key = str(len(items) + 1)
-        workspace = row["type"] in DATABASES
-        workspaces[key] = workspace
-        mode = MODES[int(workspace)]
+        choices = [MODES[int(row["type"] in DATABASES)]]
+        if row["type"] in CLIENTS:
+            choices.append("Proxy + " + CLIENTS[row["type"]])
         detail = " · ".join(filter(None, [row["status"], row["checks"]]))
-        items.append(dict(id=key, title=row["path"], subtitle=row["type"] + " · " + mode, detail=detail))
-    return dict(profile=profile, caption=caption, items=items, workspaces=workspaces)
+        for mode in choices:
+            key = str(len(items) + 1)
+            targets[key] = launch_options(row["path"], mode, profile, row)
+            items.append(dict(id=key, title=row["path"], subtitle=row["type"] + " · " + mode, detail=detail))
+    return dict(caption=caption, items=items, targets=targets)
 
 
 def status(state):
@@ -40,14 +63,7 @@ def status(state):
     sys.stdout.flush()
 
 
-def new_tab(path, mode, profile):
-    options = {"path": path}
-    if profile:
-        options["profile"] = profile
-    if mode == "Proxy + Shell":
-        options["workspace"] = True
-    if mode == "Proxy":
-        options["proxy"] = True
+def new_tab(options):
     result = subprocess.run(
         ["rex", "--autostart=false", "do", "-b", os.environ["REX_BLOCK"],
          "infisical_pam", "--args", "-", "--json"],
@@ -55,6 +71,7 @@ def new_tab(path, mode, profile):
     )
     if result.returncode:
         raise accounts.CatalogError("Rex could not open a tab. Check rex actions and the session.")
+    return json.loads(result.stdout)
 
 
 def colors():
@@ -81,7 +98,7 @@ def browse(win, view, flags, session=None):
     if hasattr(c, "set_escdelay"):
         c.set_escdelay(50)
     accent, border, active, green, yellow = colors()
-    mode = None if quick else (2 if "--proxy" in flags else 0)
+    mode = None if quick else ("Proxy" if "--proxy" in flags else "Connect")
     rows, profile, caption, query, notice = [], None, "", "", ""
     reload_list, manual, index = True, False, 0
     load_error = ""
@@ -205,8 +222,11 @@ def browse(win, view, flags, session=None):
                 put(height-6, 2, f'{a["type"]} · {a["path"]}', accent)
                 put(height-5, 2, info if tabs else a["blocked"] or "Checks   " + checks,
                     yellow if a["blocked"] else 0)
-        selected_mode = mode if mode is not None else int(bool(current and current["type"] in DATABASES))
-        action = "Enter   " + MODES[selected_mode] + (" in new tab" if persistent else "")
+        choices = modes(current)
+        if mode not in choices:
+            mode = None if quick else "Connect"
+        selected_mode = mode or MODES[int(bool(current and current["type"] in DATABASES))]
+        action = "Enter   " + selected_mode
         if current and current["blocked"]:
             action = "Unavailable for launch"
         if not current and not manual:
@@ -221,7 +241,10 @@ def browse(win, view, flags, session=None):
         put(height-3, 2, message or action, yellow if message else accent | c.A_BOLD)
         hints = "↑↓ Move  ^R Refresh  Esc Back"
         if not tabs and not requests:
-            hints = "↑↓ Move  " + ("Tab Mode  " if persistent else "") + "^F Star  ^R Refresh  ^P Path  Esc Back"
+            hints = "↑↓ Move  "
+            if persistent:
+                hints += "Tab Mode  " if manual else "Tab Mode  ^N New  "
+            hints += "^F Star  ^R Refresh  ^P Path  Esc Back"
         if width < len(hints)+4:
             hints = "^R Reload  Esc Back" if tabs or requests else "↵ Open  ^F Star  ^R Reload  Esc Back"
         put(height-2, 2, hints, c.A_DIM)
@@ -244,12 +267,15 @@ def browse(win, view, flags, session=None):
         elif key == "\x10" and not (tabs or requests):
             manual, query = not manual, ""
         elif key == "\t" and persistent and not (tabs or requests):
-            mode = (selected_mode + 1) % len(MODES)
+            mode = choices[(choices.index(selected_mode) + 1) % len(choices)]
         elif key in (c.KEY_UP, c.KEY_DOWN, c.KEY_NPAGE, c.KEY_PPAGE):
             index += {c.KEY_UP: -1, c.KEY_DOWN: 1, c.KEY_NPAGE: capacity, c.KEY_PPAGE: -capacity}[key]
         elif key in (c.KEY_BACKSPACE, "\x7f", "\b", "\x15"):
             query, index = ("" if key == "\x15" else query[:-1]), 0
-        elif key in ("\n", "\r", c.KEY_ENTER):
+        elif key in ("\n", "\r", c.KEY_ENTER, "\x0e"):
+            fresh = key == "\x0e"
+            if fresh and (not persistent or manual or tabs):
+                continue
             if requests:
                 continue
             if tabs:
@@ -269,15 +295,19 @@ def browse(win, view, flags, session=None):
             if not persistent:
                 return path, profile
             try:
-                new_tab(path, MODES[selected_mode], profile)
+                options = launch_options(path, selected_mode, profile, current)
+                if fresh:
+                    options["fresh"] = True
+                result = new_tab(options)
                 if quick:
                     return None
-                notice = "Opened " + path + "  ·  Ctrl+R refreshes access status"
+                verb = "Focused " if result.get("reused") else "Opened "
+                notice = verb + path + "  ·  Ctrl+R refreshes access status"
             except (accounts.CatalogError, *ERRORS):
                 notice = "Check your Rex tabs before retrying. Launch could not be confirmed."
         elif isinstance(key, str) and key.isprintable():
             query, index = query + key, 0
-        if key not in ("\r", "\n", c.KEY_ENTER):
+        if key not in ("\r", "\n", c.KEY_ENTER, "\x0e"):
             notice = ""
 
 

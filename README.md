@@ -16,8 +16,8 @@ Community project for macOS. Requires Rex, the [Infisical CLI](https://infisical
                                                        │ Access   Direct
                                                        │ Checks   MFA
 
- Enter   Connect in new tab
- ↑↓ Move  Tab Mode  ^F Star  ^R Refresh  ^P Path  Esc Back
+ Enter   Connect
+ ↑↓ Move  Tab Mode  ^N New  ^F Star  ^R Refresh  ^P Path  Esc Back
 ```
 
 ## Install
@@ -60,17 +60,28 @@ Try **B** and type part of a path, type, template or access status. For example,
 
 | Key | Action |
 |---|---|
-| Enter | Open the selected account or focus a selected pane |
-| Tab | Cycle Connect, Proxy + Shell and Proxy where available |
+| Enter | Return to a matching open tab or start a connection |
+| Ctrl+N | Start a separate connection from Browse, Favorites or floating Quick Connect |
+| Tab | Cycle Connect, Proxy + Shell, a supported database client and Proxy |
 | Ctrl+F | Star or unstar a selected account |
 | Ctrl+R | Reload the current view |
 | Ctrl+P | Toggle manual path entry, including when account discovery fails |
 | Ctrl+U | Clear input |
 | Esc | Clear the search, leave manual entry or close the browser |
 
-Review the account, choose a duration (default `1h`) and enter an audit reason if needed. Enter at the reason prompt invokes `infisical pam access`. Ctrl+C cancels before submission. Infisical enforces its policies and handles authentication.
+Quick Connect, Browse and Favorites remember the most recently opened tab for each profile, account and mode in this Rex session. Enter can return you to an unfinished prompt. Use **Ctrl+N** for a different duration or a second session. Manual paths always open a new tab. Reloading the Rex config clears this memory.
+
+For a new connection, review the account, choose a duration (default `1h`) and enter an audit reason if needed. Enter at the reason prompt invokes `infisical pam access`. Ctrl+C cancels before submission. Infisical enforces its policies and handles authentication.
 
 The **Connect**, **Start SSH proxy** and **Proxy + Shell** palette actions open a picker inside the connection tab. For a proxy, wait for the CLI's instructions and use your own client. The right-hand shell is independent. Closing it does not stop the proxy. Stop the proxy explicitly when finished.
+
+### Database clients
+
+In **B**, select a PostgreSQL, Redis or MongoDB account and press **Tab** twice from Connect. Check for **Proxy + psql**, **Proxy + redis-cli** or **Proxy + mongosh**, then press **Enter**. In native Quick Connect, select the row with the client in its subtitle. The default database choice remains Proxy + Shell.
+
+Install the client on the Rex host. Complete the prompts in the left pane. The right pane waits up to ten minutes for the local listener and then starts the client. Ctrl+C in the right pane cancels the wait. End the proxy separately in the left pane when done.
+
+The PostgreSQL shortcut opens the `postgres` database. Use Proxy + Shell if you need a different initial database, custom flags or another client. If the client fails, check the proxy pane before starting another request.
 
 ### Environment shell
 
@@ -98,6 +109,7 @@ Use a unique lowercase identifier with digits or underscores. The IDs `accounts`
 rex do -b "$REX_BLOCK" infisical_pam_accounts
 rex do -b "$REX_BLOCK" infisical_pam path=servers/dev-bastion duration=30m
 rex do -b "$REX_BLOCK" infisical_pam path=databases/reporting workspace=true
+rex do -b "$REX_BLOCK" infisical_pam path=databases/reporting client=psql
 ```
 
 ## Compatibility and privacy
