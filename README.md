@@ -12,7 +12,10 @@
   <a href="docs/guide.md">Guide</a>
 </p>
 
-![The PAM browser with fictional accounts. The selected PostgreSQL account requires approval and a reason, with a 30-minute limit.](docs/pam-browser.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/pam-browser.png">
+  <img src="docs/pam-browser.gif" alt="The PAM browser loads and filters fictional accounts by postgres. The user requests 15 minutes of access to prod/reports, enters an audit reason, and sees the request marked Pending.">
+</picture>
 
 Press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>K</kbd> to open a floating browser over your current pane. Type to search, check the access policy, and choose a client. Rex opens the connection in a named tab so you can pick up where you left off.
 
