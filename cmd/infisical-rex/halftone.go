@@ -4,32 +4,15 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"strings"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
-// Render with the same ink as the terminal's cyan text. If Rex doesn't
-// report its palette or support inline graphics, keep the text dot grid.
+// Infisical Volt. Only the native mark uses a fixed color.
+var volt = color.NRGBA{R: 0xe6, G: 0xf2, B: 0x56, A: 255}
+
 type halftone struct {
-	ink   color.NRGBA
 	last  *image.NRGBA
 	frame int
 }
-
-func (h *halftone) palette(reply string) {
-	value, ok := strings.CutPrefix(reply, "\x1b]4;6;")
-	if !ok {
-		return
-	}
-	value = strings.TrimSuffix(strings.TrimSuffix(value, "\x1b\\"), "\a")
-	if c := ansi.XParseColor(value); c != nil {
-		h.ink = color.NRGBAModel.Convert(c).(color.NRGBA)
-		h.last = nil
-	}
-}
-
-func (m *model) nativeMark() bool { return m.graphics && m.mark.ink.A != 0 }
 
 // The static mark shares its 52×24 mask with the fallback. Decode each cell's
 // two columns in reading order, keeping the dot centers fixed across frames.
@@ -113,8 +96,17 @@ func (h *halftone) render(frame int, motion bool) *image.NRGBA {
 			for x := range pitch {
 				d := math.Hypot(float64(x)-3.5, float64(y)-3.5)
 				coverage := min(1, max(0, radius+.5-d))
-				ink := h.ink
-				ink.A = uint8(255*coverage + .5)
+				// A soft dark rim keeps yellow dots visible on light themes.
+				rim := .65 * min(1, radius) * min(1, max(0, radius+1.5-d)) * (1 - coverage)
+				alpha := coverage + rim
+				if alpha == 0 {
+					continue
+				}
+				ink := volt
+				ink.R = uint8(float64(ink.R)*coverage/alpha + .5)
+				ink.G = uint8(float64(ink.G)*coverage/alpha + .5)
+				ink.B = uint8(float64(ink.B)*coverage/alpha + .5)
+				ink.A = uint8(255*alpha + .5)
 				img.SetNRGBA(col*pitch+x, row*pitch+y, ink)
 			}
 		}
@@ -130,8 +122,7 @@ func (h *halftone) render(frame int, motion bool) *image.NRGBA {
 			dotAt(dot.X, dot.Y, 3.1)
 		}
 	}
-	// Paint the fading beam over the halftone. Only change opacity so
-	// the line and the dots both use the terminal's accent color.
+	// Paint the fading beam over the halftone.
 	for _, p := range trace {
 		cx, cy := p.x*pitch, p.y*pitch
 		radius := 1.65 + 3.9*math.Pow(p.light, 90)
@@ -140,7 +131,7 @@ func (h *halftone) render(frame int, motion bool) *image.NRGBA {
 				coverage := min(1, max(0, radius+.5-math.Hypot(float64(x)+.5-cx, float64(y)+.5-cy)))
 				a := uint8(255 * coverage * (.25 + .75*p.light))
 				if a > img.NRGBAAt(x, y).A {
-					c := h.ink
+					c := volt
 					c.A = a
 					img.SetNRGBA(x, y, c)
 				}

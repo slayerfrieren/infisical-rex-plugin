@@ -114,9 +114,10 @@ func (m *model) table(width int, icons *iconList) []string {
 	}
 	kindWidth := 0
 	if left >= 45 {
-		kindWidth = min(17, left-31)
+		// CockroachDB needs 11 cells plus the symbol and gutter.
+		kindWidth = max(15, min(17, left-31))
 		if icons != nil {
-			kindWidth = max(15, kindWidth)
+			kindWidth = max(16, kindWidth)
 		}
 	}
 	nameWidth := left - kindWidth - accessWidth
@@ -271,7 +272,7 @@ func (m *model) View() tea.View {
 	if m.graphics && !m.tooSmall() {
 		icons = new(iconList)
 	}
-	header := highlight.Render("∞ Infisical") + "  " + text.Render("PAM")
+	header := warning.Bold(true).Render("∞") + highlight.Render(" Infisical") + "  " + text.Render("PAM")
 	if m.demo {
 		header += warning.Render("  DEMO")
 	}
@@ -339,7 +340,7 @@ func (m *model) View() tea.View {
 	if icons != nil {
 		view.Images = *icons
 	}
-	if m.showLogo() && m.nativeMark() && !m.help && m.form == nil {
+	if m.showLogo() && m.graphics && !m.help && m.form == nil {
 		view.Images = []tea.Image{{
 			Image: m.mark.render(m.frame, m.motion),
 			X:     leftMargin + (width-logoWidth)/2, Y: firstRow - 1 + m.logoStart(),

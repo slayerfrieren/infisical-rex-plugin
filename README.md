@@ -89,7 +89,7 @@ The Go browser uses your Rex theme’s ANSI palette. The selected row swaps the 
 
 Rex displays bundled resource logos in the Type column, Details and access review. The [resource marks](cmd/infisical-rex/icons/README.md) retain their own colors and load offline. Terminals without Kitty graphics use text symbols beside the same resource names.
 
-During loading, a Lissajous curve traces the infinity mark in halftone dots using your theme’s cyan. A text dot pattern takes its place when the terminal lacks Kitty graphics or doesn’t report its palette.
+During loading, a Lissajous curve traces the infinity mark in Infisical Volt (`#E6F256`). The small header symbol and the text fallback on terminals without Kitty graphics use your theme’s yellow.
 
 - Click a view or a row. The scroll wheel moves the selection. Inspect the details, then click **[Open]** to connect or **[Focus]** to switch to an existing pane. Selecting a row alone never launches a connection.
 - Click **Tab Mode** to change how an account opens. The other visible footer shortcuts are clickable too. **[x]** closes the browser or dismisses help.

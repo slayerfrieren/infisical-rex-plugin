@@ -9,7 +9,6 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
-	uv "github.com/charmbracelet/ultraviolet"
 )
 
 type page int
@@ -63,10 +62,6 @@ func (m *model) start(req request) tea.Cmd {
 	m.busy = req.Op
 	service := m.service
 	cmds := []tea.Cmd{func() tea.Msg { return result{req, service(req)} }}
-	if m.loading() && !m.overlay {
-		// Recheck ANSI cyan in case the theme changed between loads.
-		cmds = append(cmds, tea.Raw("\x1b]4;6;?\x1b\\"))
-	}
 	if m.motion {
 		m.frame, m.motionStart = 0, time.Now()
 		m.spinner.Spinner = spinner.MiniDot
@@ -457,8 +452,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.ImageSupportMsg:
 		m.graphics = msg.Protocol == tea.ImageProtocolKitty
-	case uv.UnknownOscEvent:
-		m.mark.palette(string(msg))
 	case sweepTick:
 		return m, m.advanceSweep(msg)
 	case clockTick:

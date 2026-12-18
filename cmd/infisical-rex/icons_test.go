@@ -8,6 +8,22 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+// Mirror Infisical's PamAccountType independently of our aliases and local
+// pane kinds so a missing mapping can't silently skip the layout tests.
+// https://github.com/Infisical/infisical/blob/main/backend/src/ee/services/pam/pam-enums.ts
+func TestPAMAccountIcons(t *testing.T) {
+	for _, kind := range []string{
+		"ssh", "postgres", "cockroachdb", "mysql", "mssql", "oracledb",
+		"mongodb", "redis", "snowflake", "clickhouse", "kubernetes", "aws-iam",
+		"gcp-service-account", "azure-cli", "windows", "windows-ad",
+	} {
+		info := resources[kind]
+		if info.name == "" || info.glyph == "" || resourceLogos()[info.asset] == nil {
+			t.Errorf("missing label, fallback or image for %q", kind)
+		}
+	}
+}
+
 func TestResourceImages(t *testing.T) {
 	m := loaded(accounts)
 	m.Update(tea.ImageSupportMsg{Protocol: tea.ImageProtocolKitty})

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -99,7 +98,7 @@ func TestResourceSpacing(t *testing.T) {
 	m := loaded(accounts)
 	for _, width := range []int{49, 80, 110, 166} {
 		m.width = width
-		for _, kind := range []string{"clickhouse", "kubernetes", "windows-ad", "postgres"} {
+		for kind := range resources {
 			m.data.Rows[0].Type = kind
 			m.data.Rows[0].Status = "Unavailable"
 			line := ansi.Strip(m.table(width-2*leftMargin, nil)[1])
@@ -174,18 +173,13 @@ func TestRexThemeColors(t *testing.T) {
 func TestHalftoneLoading(t *testing.T) {
 	m := loaded(accounts)
 	m.busy, m.motion = "catalog", true
-	m.Update(tea.ImageSupportMsg{Protocol: tea.ImageProtocolKitty})
-	m.Update(uv.UnknownOscEvent("\x1b]4;1;rgb:ff/00/00\a"))
-	if len(m.View().Images) != 0 {
-		t.Fatal("missing theme color should use fallback")
+	if v := m.View(); len(v.Images) != 0 || !strings.Contains(ansi.Strip(v.Content), logo[0]) {
+		t.Fatal("missing graphics support should use text dots")
 	}
-	m.Update(uv.UnknownOscEvent("\x1b]4;6;rgb:aaaa/bbbb/cccc\x1b\\"))
+	m.Update(tea.ImageSupportMsg{Protocol: tea.ImageProtocolKitty})
 	first := m.View()
 	if len(first.Images) != 1 || strings.Contains(first.Content, "⣿") {
 		t.Fatal("expected one native image without text behind it")
-	}
-	if m.mark.ink != (color.NRGBA{0xaa, 0xbb, 0xcc, 255}) {
-		t.Fatal("wrong theme color")
 	}
 	frame := first.Images[0].Image.(*image.NRGBA)
 	if frame.NRGBAAt(0, 0).A != 0 {
@@ -206,9 +200,12 @@ func TestHalftoneLoading(t *testing.T) {
 	if still != m.View().Images[0].Image {
 		t.Fatal("reduced motion redrew the image")
 	}
-	m.Update(uv.UnknownOscEvent("\x1b]4;6;rgb:33/66/99\a"))
-	if still == m.View().Images[0].Image || m.mark.ink.R != 0x33 {
-		t.Fatal("ignored new theme")
+	// The beam starts at the crossing. Sample a filled dot for the still.
+	want := color.NRGBA{0xe6, 0xf2, 0x56, 255}
+	center := frame.Bounds().Max.Div(2)
+	dot := logoDots[0].Mul(8).Add(image.Pt(4, 4))
+	if frame.NRGBAAt(center.X, center.Y) != want || still.At(dot.X, dot.Y) != want {
+		t.Fatal("expected Infisical Volt on both native marks")
 	}
 	m.height = 17
 	if len(m.View().Images) != 0 {

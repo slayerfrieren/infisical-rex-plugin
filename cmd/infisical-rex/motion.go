@@ -26,7 +26,7 @@ const logoFrames = 90
 
 func logoLine(line string, row, frame int, motion bool) string {
 	if !motion {
-		return resource.Render(line)
+		return warning.Render(line)
 	}
 	// Stagger the rows by fractional cells. Both ends of the cycle are
 	// outside the mark, so the light can wrap without flashing.
@@ -40,8 +40,9 @@ func logoLine(line string, row, frame int, motion bool) string {
 		i = end
 		return part
 	}
-	return run(center-4, resource) + run(center-2, highlight) +
-		run(center+1, heading) + run(center+3, highlight) + run(len(runes), resource)
+	bright := warning.Bold(true)
+	return run(center-4, warning) + run(center-2, bright) +
+		run(center+1, heading) + run(center+3, bright) + run(len(runes), warning)
 }
 
 func (m *model) showLogo() bool {
@@ -56,7 +57,7 @@ func (m *model) loadingPanel(width int) []string {
 		return lines
 	}
 	start := m.logoStart()
-	if !m.nativeMark() {
+	if !m.graphics {
 		pad := strings.Repeat(" ", (width-logoWidth)/2)
 		for j, line := range logo {
 			lines[start+j] = pad + logoLine(line, j, m.frame, m.motion)

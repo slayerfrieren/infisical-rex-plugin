@@ -32,7 +32,7 @@ var resourceLogos = sync.OnceValue(func() map[string]image.Image {
 		asset := strings.TrimSuffix(file.Name(), ".png")
 		// Keep fine, dark strokes visible on a dark terminal.
 		switch asset {
-		case "amazonwebservices", "mysql", "microsoftsqlserver":
+		case "amazonwebservices", "cockroachlabs", "mysql", "microsoftsqlserver":
 			tile := image.NewRGBA(img.Bounds())
 			draw.Draw(tile, tile.Bounds(), image.White, image.Point{}, draw.Src)
 			draw.Draw(tile, tile.Bounds(), img, image.Point{}, draw.Over)
