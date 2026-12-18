@@ -21,19 +21,19 @@ const (
 	quick
 )
 
-var views = map[string]page{"--browse": accounts, "--demo": accounts, "--tabs": sessions, "--requests": requests, "--favorites": favorites, "--quick": quick}
+var views = map[string]page{"--browse": accounts, "--popup": accounts, "--demo": accounts, "--tabs": sessions, "--requests": requests, "--favorites": favorites, "--quick": quick}
 var titles = []string{"Accounts", "Sessions", "Requests", "Favorites", "Quick connect"}
 var basicModes = []string{"Connect", "Proxy + Shell", "Proxy"}
 
 type model struct {
-	service                                 backend
-	page                                    page
-	overlay, demo, manual, help, motion     bool
-	width, height, cursor                   int
-	query, kind, folder, mode, notice, busy string
-	data                                    response
-	visible                                 []int
-	spinner                                 spinner.Model
+	service                                    backend
+	page                                       page
+	popup, overlay, demo, manual, help, motion bool
+	width, height, cursor, offset              int
+	query, kind, folder, mode, notice, busy    string
+	data                                       response
+	visible                                    []int
+	spinner                                    spinner.Model
 }
 
 func newModel(p page, service backend, demo bool) *model {
@@ -90,7 +90,7 @@ func (m *model) done(r result) tea.Cmd {
 				}
 			}
 		case "open", "focus":
-			if m.overlay {
+			if m.overlay || m.popup {
 				return tea.Quit
 			}
 			verb := "Opened "
@@ -136,6 +136,27 @@ func (m *model) filter() {
 		m.visible = append(m.visible, i)
 	}
 	m.cursor = max(0, min(m.cursor, len(m.visible)-1))
+	m.scrollToCursor()
+}
+
+func (m *model) scrollToCursor() {
+	m.offset = max(0, min(m.offset, len(m.visible)-m.capacity(), m.cursor))
+	m.offset = max(m.offset, m.cursor-m.capacity()+1)
+}
+
+func (m *model) changePage(target page) tea.Cmd {
+	if m.overlay || m.manual || m.page == target {
+		return nil
+	}
+	previous := m.page
+	m.page = target
+	m.clear()
+	m.notice = ""
+	if previous == sessions || target == sessions || m.data.Profile == "" {
+		return m.load()
+	}
+	m.filter()
+	return nil
 }
 
 // Cycle distinct values in catalog order, including the unfiltered view.
@@ -226,7 +247,10 @@ func (m *model) input(text string) {
 }
 
 func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
-	key := k.String()
+	return m.shortcut(k.String(), k.Text)
+}
+
+func (m *model) shortcut(key, text string) tea.Cmd {
 	if key == "ctrl+c" || (key == "esc" && m.tooSmall()) {
 		return tea.Quit
 	}
@@ -248,8 +272,8 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			switch key {
 			case "backspace", "ctrl+h", "ctrl+u":
 			default:
-				if k.Text != "" {
-					m.input(k.Text)
+				if text != "" {
+					m.input(text)
 				}
 				return nil
 			}
@@ -283,12 +307,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		if key == "left" {
 			step = -1
 		}
-		previous := m.page
-		m.page = page((int(m.page) + step + int(quick)) % int(quick))
-		m.clear()
-		if previous == sessions || m.page == sessions || m.data.Profile == "" {
-			return m.load()
-		}
+		return m.changePage(page((int(m.page) + step + int(quick)) % int(quick)))
 	case "ctrl+r":
 		m.clear()
 		return m.load()
@@ -335,6 +354,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			m.cursor = len(m.visible) - 1
 		}
 		m.cursor = max(0, min(m.cursor, len(m.visible)-1))
+		m.scrollToCursor()
 		return nil
 	case "backspace", "ctrl+h":
 		if chars := []rune(m.query); len(chars) > 0 {
@@ -345,8 +365,8 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	case "enter", "ctrl+n":
 		return m.activate(key == "ctrl+n")
 	default:
-		if k.Text != "" {
-			m.input(k.Text)
+		if text != "" {
+			m.input(text)
 		}
 		return nil
 	}
@@ -359,6 +379,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.scrollToCursor()
+	case tea.MouseClickMsg:
+		return m, m.click(msg)
+	case tea.MouseWheelMsg:
+		if m.busy == "" && !m.help && !m.manual && !m.tooSmall() {
+			switch msg.Button {
+			case tea.MouseWheelUp:
+				return m, m.shortcut("up", "")
+			case tea.MouseWheelDown:
+				return m, m.shortcut("down", "")
+			}
+		}
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
 	case tea.PasteMsg:

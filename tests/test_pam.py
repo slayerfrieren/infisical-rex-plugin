@@ -278,6 +278,63 @@ pam.favorite("db", "Demo DB", {{
         for arg in ["run", "--env=dev", "--path=/demo folder", "--", "/bin/bash", "--norc"]:
             self.assertIn(f"arg=<{arg}>", text)
 
+    def popup(self):
+        original = self.launch("infisical_pam", "path=demo/original")
+        self.screen("Duration")
+        popup = self.launch(*self.tab, "--origin", "key", "infisical_pam_popup")
+        self.screen("demo/bastion")
+        session = original["session_id"]
+        view = json.loads(self.rex("session", "inspect", session, "--json"))
+        self.assertEqual(len(view["windows"]), 1)
+        self.assertEqual(view["active_window_id"], original["window_id"])
+        self.assertEqual(view["windows"][0]["focused_block_id"], popup["block_id"])
+        again = self.launch(*self.tab, "--origin", "key", "infisical_pam_popup")
+        self.assertEqual(again["block_id"], popup["block_id"])
+        return original
+
+    def test_popup_focus_and_dismissal(self):
+        original = self.popup()
+        session = original["session_id"]
+        # Deliberately omit -b so Rex routes input to the focused pane.
+        self.rex("send", "-s", session, "--", "postgres")
+        self.screen("1 / 3")
+        self.rex("send-key", "-s", session, "escape")
+        self.screen("3 / 3")
+        self.rex("send-key", "-s", session, "escape")
+        for _ in range(60):
+            view = json.loads(self.rex("session", "inspect", session, "--json"))
+            if len(view["windows"][0]["layers"]) == 1:
+                break
+            time.sleep(0.05)
+        self.assertEqual(view["windows"][0]["focused_block_id"], original["block_id"])
+        self.assertEqual(len(view["windows"][0]["layers"]), 1)
+
+    @unittest.skipUnless(os.environ.get("TEST_GO_BROWSER") == "1", "Go mouse support")
+    def test_popup_mouse(self):
+        original = self.popup()
+        session = original["session_id"]
+
+        def click(x, y):
+            # SGR mouse reports are one-based. Pass both press and release.
+            self.rex("send", "-s", session, "--", f"\033[<0;{x};{y}M\033[<0;{x};{y}m")
+
+        click(6, 8)
+        screen = self.screen("› demo/db")
+        self.assertEqual(self.rex("window", "ls", "-s", session).count("PAM · demo/db"), 0)
+        y = next(i for i, line in enumerate(screen.splitlines(), 1) if "[Open]" in line)
+        click(4, y)
+        for _ in range(60):
+            view = json.loads(self.rex("session", "inspect", session, "--json"))
+            if len(view["windows"]) == 2 and len(view["windows"][0]["layers"]) == 1:
+                break
+            time.sleep(0.05)
+        self.assertEqual(len(view["windows"]), 2)
+        self.assertEqual(len(view["windows"][0]["layers"]), 1)
+        active = next(w for w in view["windows"] if w["window_id"] == view["active_window_id"])
+        self.assertEqual(active["label"], "PAM · demo/db")
+        self.tab = ["-s", session, "-b", active["focused_block_id"]]
+        self.assertIn("demo/db", self.screen("Duration"))
+
     def test_quick_connect(self):
         original = self.launch("infisical_pam", "path=demo/bastion")
         self.screen("Duration")

@@ -86,7 +86,9 @@ func run() error {
 		}
 		defer fmt.Print(status("clear"))
 	}
-	_, err = tea.NewProgram(newModel(view, service, demo)).Run()
+	browser := newModel(view, service, demo)
+	browser.popup = os.Args[1] == "--popup"
+	_, err = tea.NewProgram(browser).Run()
 	return err
 }
 

@@ -31,24 +31,6 @@ func (m *model) capacity() int {
 	return max(1, m.height-11)
 }
 
-func (m *model) navigation() string {
-	if m.overlay {
-		return violet.Render(titles[m.page])
-	}
-	var tabs []string
-	for i, title := range titles[:quick] {
-		if m.width < 51 {
-			title = title[:3]
-		}
-		if page(i) == m.page {
-			tabs = append(tabs, violet.Render("["+title+"]"))
-		} else {
-			tabs = append(tabs, muted.Render(title))
-		}
-	}
-	return muted.Render("← ") + strings.Join(tabs, "  ") + muted.Render(" →")
-}
-
 func (m *model) details() []string {
 	r := m.selected()
 	if r.ID == "" {
@@ -99,10 +81,7 @@ func (m *model) table(width int) []string {
 		}
 		return lines
 	}
-	left := width
-	if m.wide() {
-		left = width * 60 / 100
-	}
+	left := m.listWidth()
 	typ := 0
 	if left >= 45 {
 		typ = 13
@@ -117,7 +96,7 @@ func (m *model) table(width int) []string {
 	}
 	lines := []string{muted.Render(render(title, "TYPE", state))}
 	count := m.capacity()
-	start := max(0, min(m.cursor-count/2, len(m.visible)-count))
+	start := m.offset
 	for i := start; i < start+count; i++ {
 		line := strings.Repeat(" ", left)
 		if i < len(m.visible) {
@@ -198,7 +177,10 @@ func (m *model) action() string {
 		return amber.Render("Read only   Ctrl+R to refresh")
 	}
 	if m.page == sessions {
-		return mint.Render("Enter   Focus pane")
+		if len(m.visible) == 0 {
+			return muted.Render("Ctrl+R Refresh")
+		}
+		return mint.Render(m.button() + "  Enter   Focus pane")
 	}
 	if m.selected().Blocked != "" {
 		return amber.Render("Unavailable for launch")
@@ -207,18 +189,19 @@ func (m *model) action() string {
 		return muted.Render("Ctrl+R Refresh   Ctrl+P Path")
 	}
 	choices, i := m.modes()
-	return mint.Render("Enter   " + choices[i])
+	return mint.Render(m.button() + "  Enter   " + choices[i])
 }
 
 func (m *model) View() tea.View {
-	width := max(1, m.width-4)
+	width := max(1, m.width-2*leftMargin)
 	header := mint.Render("// INFISICAL") + "  " + muted.Render("PAM")
 	if m.demo {
 		header += amber.Render("  DEMO")
 	}
-	caption := printable(m.data.Caption)
-	pad := max(1, width-lipgloss.Width(header)-lipgloss.Width(caption))
-	lines := []string{header + strings.Repeat(" ", pad) + violet.Render(caption), m.navigation()}
+	caption := ansi.Truncate(printable(m.data.Caption), max(0, width-lipgloss.Width(header)-6), "…")
+	pad := max(1, width-lipgloss.Width(header)-lipgloss.Width(caption)-5)
+	nav, _ := m.navigation(-1)
+	lines := []string{header + strings.Repeat(" ", pad) + violet.Render(caption) + muted.Render("  [x]"), nav}
 	if m.help {
 		lines = append(lines, "", mint.Render("Keyboard shortcuts"),
 			"← →       Switch views in the full browser",
@@ -245,10 +228,7 @@ func (m *model) View() tea.View {
 		lines = append(lines, muted.Render(strings.Repeat("─", width)),
 			mint.Render(label+"  ")+tail+"▏  "+muted.Render(fmt.Sprintf("%d / %d", len(m.visible), len(m.data.Rows)))+violet.Render(filters), "")
 		lines = append(lines, m.table(width)...)
-		hints := "↑↓ Move  ? Help  Esc Back  ^T Type  ^R Refresh"
-		if m.page != sessions && m.page != requests {
-			hints = "Tab Mode  ? Help  Esc Back  ^F Star  ^N New  ^T Type  ^G Folder  ^R Refresh"
-		}
+		hints, _ := m.footer(-1)
 		lines = append(lines, "", m.action(), muted.Render(hints))
 	}
 	if m.tooSmall() {
@@ -256,9 +236,10 @@ func (m *model) View() tea.View {
 	}
 	lines = lines[:min(len(lines), max(0, m.height))]
 	for i, line := range lines {
-		lines[i] = ansi.Truncate("  "+line, max(0, m.width), "…")
+		lines[i] = ansi.Truncate(strings.Repeat(" ", leftMargin)+line, max(0, m.width), "…")
 	}
 	view := tea.NewView(strings.Join(lines, "\n"))
 	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion
 	return view
 }

@@ -3,7 +3,11 @@ local source = debug.getinfo(1, "S").source:gsub("^@", "")
 local dir = assert(source:match("^(.+)/[^/]+$"), "Load quick.lua from a file")
 local home = os.getenv("HOME")
 
-local function overlay(ctx, tabs)
+local labels = { ["--quick"] = "PAM quick connect", ["--tabs"] = "PAM switcher", ["--popup"] = "PAM browser" }
+
+local function overlay(ctx, view)
+  view = view or "--quick"
+  local tabs = view == "--tabs"
   if not ctx.session_id or not ctx.block_id then
     if tabs then error("Select a Rex session first", 0) end
     return rex.invoke("infisical_pam_accounts", {})
@@ -13,14 +17,18 @@ local function overlay(ctx, tabs)
   }
   if err then error(err, 0) end
   if not anchor.block.window_id then error("The original pane is detached", 0) end
+  -- A repeated shortcut in the popup should keep the current query and focus.
+  if view == "--popup" and anchor.block.label == labels[view] then
+    return { session_id = ctx.session_id, block_id = ctx.block_id }
+  end
   local layer, failure = rex.session.new_layer{
     session_id = ctx.session_id, window_id = anchor.block.window_id,
-    bounds = { 0.08, 0.1, 0.84, 0.8 }, focus = true,
+    bounds = view == "--popup" and { 0.04, 0.05, 0.92, 0.9 } or { 0.08, 0.1, 0.84, 0.8 }, focus = true,
     layout = rex.layout.block{
-      flavor = "com.superlogical.terminal.shell", label = tabs and "PAM switcher" or "PAM quick connect",
+      flavor = "com.superlogical.terminal.shell", label = labels[view],
       options = {
         command = { "python3", "-I", "-B", dir .. "/browser.py",
-                    tabs and "--tabs" or "--quick", tabs and ctx.session_id or "" },
+                    view, tabs and ctx.session_id or "" },
         cwd = home, exit = { on_completion = true },
       },
     },
@@ -63,5 +71,11 @@ rex.action{
 rex.action{
   name = "infisical_switch_tabs", title = "Infisical PAM · Switch tabs…",
   category = "Infisical", description = "Return to a PAM pane in this Rex session",
-  args = {}, run = function(ctx) return overlay(ctx, true) end,
+  args = {}, run = function(ctx) return overlay(ctx, "--tabs") end,
+}
+
+rex.action{
+  name = "infisical_pam_popup", title = "Infisical PAM · Floating browser",
+  category = "Infisical", description = "Browse PAM in a focused popup over the current tab",
+  args = {}, run = function(ctx) return overlay(ctx, "--popup") end,
 }

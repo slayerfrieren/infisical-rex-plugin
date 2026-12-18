@@ -4,7 +4,7 @@ Open an issue to describe the workflow, the Rex server and client versions, the 
 
 ## Local development
 
-Clone the repository, create a branch, and run the checks below from the repository root. Python 3.9 or newer, Bash, ShellCheck and Rex cover the original integration tests. Go 1.26+ is required to build and test Bubble Tea. The tests require no Infisical login.
+Clone the repository, create a branch, and run the checks below from the repository root. Python 3.9 or newer, Bash, ShellCheck and Rex cover the original integration tests. Go 1.26+ is required to build and test Bubble Tea. The tests require no Infisical login. Only the Go run exercises mouse events in the floating browser.
 
 ```sh
 go test ./...

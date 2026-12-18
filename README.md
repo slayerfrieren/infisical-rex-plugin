@@ -55,9 +55,20 @@ pam.shortcuts("cmd+shift+k")
 
 Run `rex config check && rex config reload`. Verify the actions with `rex actions | grep infisical`. To change the prefix, edit the shortcut string. Omit the second line for basic palette actions only.
 
+## Open a focused popup
+
+To open the browser directly over the current Rex pane, replace the `pam.shortcuts` line above with these two lines and reload the config.
+
+```lua
+pam.shortcuts("cmd+alt+k")
+rex.bind("cmd+shift+k", "infisical_pam_popup")
+```
+
+Press **⌘⇧K** and start typing. The popup closes after opening a connection or focusing a session. **Esc** clears search and filters before dismissing the popup. **⌘⌥K**, then **B** still opens a persistent browser tab. The palette action is **Infisical PAM · Floating browser**.
+
 ## Keyboard shortcuts
 
-Press **⌘⇧K**, release it, then press one letter. Esc cancels. Each shortcut leaves the mode automatically. All six actions are also searchable under **Infisical** in the Rex palette when shortcuts are enabled.
+For the default setup, press **⌘⇧K**, release it, then press one letter. With the popup setup, use **⌘⌥K** for these shortcuts. Esc cancels. Each shortcut leaves the mode automatically. All six actions are also searchable under **Infisical** in the Rex palette when shortcuts are enabled.
 
 | Key | Action | Behavior |
 |---|---|---|
@@ -70,8 +81,10 @@ Press **⌘⇧K**, release it, then press one letter. Esc cancels. Each shortcut
 
 ### Go browser
 
-Open **⌘⇧K**, then **B**. Use **←** and **→** to switch between Accounts, Sessions, Requests and Favorites. Search while the catalog loads. Sessions shows local PAM panes in the current Rex session. Enter focuses the selected pane. Requests is read-only.
+Open the floating browser or Browse accounts. Use **←** and **→** to switch between Accounts, Sessions, Requests and Favorites. Search while the catalog loads. Sessions shows local PAM panes in the current Rex session. Enter focuses the selected pane. Requests is read-only.
 
+- Click a view or a row. The scroll wheel moves the selection. Inspect the details, then click **[Open]** to connect or **[Focus]** to switch to an existing pane. Selecting a row alone never launches a connection.
+- Click **Tab Mode** to change how an account opens. The other visible footer shortcuts are clickable too. **[x]** closes the browser or dismisses help.
 - **Ctrl+T** cycles resource types. **Ctrl+G** cycles folders in account views. Combine both with search. Esc clears the query, then filters.
 - **?** shows shortcuts. Set `INFISICAL_REX_REDUCED_MOTION=1` in the Rex host environment to turn off loading animation.
 - **Ctrl+R** fetches a fresh snapshot and clears filters. A live process alone does not establish an active grant.
@@ -123,7 +136,7 @@ pam.favorite("reporting", "Reporting database", {
 })
 ```
 
-Use a unique lowercase identifier with digits or underscores. The IDs `accounts`, `favorites`, `requests`, `proxy` and `workspace` are reserved. Use `target` for a multi-host account, `proxy = true` for one proxy pane or `workspace = true` for a proxy and shell. Omit `port` for automatic assignment.
+Use a unique lowercase identifier with digits or underscores. The IDs `accounts`, `favorites`, `requests`, `popup`, `proxy` and `workspace` are reserved. Use `target` for a multi-host account, `proxy = true` for one proxy pane or `workspace = true` for a proxy and shell. Omit `port` for automatic assignment.
 
 ### From a Rex terminal
 

@@ -123,6 +123,7 @@ local function open_tab(ctx, options, name, view)
   local result, err
   if session_id then
     window.session_id = session_id
+    window.focus = true
     result, err = rex.session.new_window(window)
     if err then error(err, 0) end
   else
@@ -190,7 +191,7 @@ view_action("infisical_environment", "Infisical · Environment shell…",
   "Choose a linked project and confirm before starting a shell", "Environment", "--environment")
 
 local function favorite(id, name, options)
-  local reserved = { proxy = true, workspace = true, accounts = true, requests = true, favorites = true }
+  local reserved = { popup = true, proxy = true, workspace = true, accounts = true, requests = true, favorites = true }
   assert(id:match("^[a-z0-9_]+$") and not reserved[id], "Invalid or reserved PAM favorite ID")
   assert(name:find("%S") and not name:find("%c"), "Expected a PAM favorite name")
   validate(options)

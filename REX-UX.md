@@ -14,6 +14,12 @@ The Go model issues one asynchronous operation at a time through `browser.py --b
 
 The browser accepts search input during discovery and ignores launch keys while an operation is pending. Animation stops when the operation completes. Narrow terminals show compact details below the list. A pane at least 80 columns by 18 rows shows the side panel.
 
+## Floating browser
+
+The optional `infisical_pam_popup` action creates a focused layer in the window that owns the triggering block. The Go browser opens on Accounts and retains all four views. Enter or a mouse action dismisses the popup only after a successful open or focus. The regular browser tab stays open after the same operation. Without a current pane the action falls back to Browse accounts.
+
+Bubble Tea enables mouse tracking only while the Go browser is running. Mouse actions use the same selection, filtering and launch checks as keyboard input. The curses fallback accepts keyboard input. Tests send terminal mouse reports into a private Rex session and check the focused block without targeting input at a specific pane.
+
 ## Quick Connect
 
 An action invoked from a key or palette uses [rex.ui.pick](https://www.superlogical.com/rex/docs/customize/custom-ui) when available. Rows show account paths, types, suggested layouts, approval state and checks. The native picker omits unavailable accounts. The full browser shows disabled reasons and supports manual paths.

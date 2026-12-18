@@ -299,7 +299,7 @@ def browse(win, view, flags, session=None):
                 if fresh:
                     options["fresh"] = True
                 result = new_tab(options)
-                if quick:
+                if quick or view == "--popup":
                     return None
                 verb = "Focused " if result.get("reused") else "Opened "
                 notice = verb + path + "  ·  Ctrl+R refreshes access status"
@@ -351,7 +351,7 @@ def main(args):
         print(json.dumps(response))
         return
     binary = HERE / "bin" / "infisical-rex"
-    if (args[0] in ("--browse", "--tabs", "--requests", "--favorites", "--quick")
+    if (args[0] in ("--browse", "--popup", "--tabs", "--requests", "--favorites", "--quick")
             and binary.is_file() and os.access(binary, os.X_OK)):
         os.execv(binary, [str(binary), args[0]])
 
