@@ -55,7 +55,7 @@ func (m *model) matchHint() string {
 	if len(hints) == 0 {
 		return ""
 	}
-	return violet.Render("Matched ") + strings.Join(hints, "   ")
+	return emphasis.Render("Matched ") + strings.Join(hints, "   ")
 }
 
 func (m *model) resultCount() string {

@@ -9,33 +9,33 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-const volt = "#E6F256"
-
+// Leave the terminal's foreground and background unset. The basic ANSI
+// slots follow Rex's palette, including custom light and dark themes.
 var (
-	highlight = lipgloss.NewStyle().Foreground(lipgloss.Color(volt)).Bold(true)
-	text      = lipgloss.NewStyle().Foreground(lipgloss.Color("#F5F3FF"))
+	text      = lipgloss.NewStyle()
 	heading   = text.Bold(true)
-	muted     = lipgloss.NewStyle().Foreground(lipgloss.Color("#BBC9E0"))
-	resource  = lipgloss.NewStyle().Foreground(lipgloss.Color("#A9D6FF"))
-	mint      = lipgloss.NewStyle().Foreground(lipgloss.Color("#65F4D5")).Bold(true)
-	violet    = lipgloss.NewStyle().Foreground(lipgloss.Color("#CFB7FF")).Bold(true)
-	amber     = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFD47D"))
-	coral     = lipgloss.NewStyle().Foreground(lipgloss.Color("#FF9FAF"))
-	selected  = lipgloss.NewStyle().Background(lipgloss.Color(volt)).Foreground(lipgloss.Color("#0D0F12")).Bold(true)
+	highlight = heading.Foreground(lipgloss.Cyan)
+	resource  = text.Foreground(lipgloss.Cyan)
+	accent    = heading.Foreground(lipgloss.Green)
+	emphasis  = heading.Foreground(lipgloss.Magenta)
+	warning   = text.Foreground(lipgloss.Yellow)
+	danger    = text.Foreground(lipgloss.Red)
+	selected  = heading.Reverse(true)
+	rule      = text.Faint(true)
 )
 
 func statusStyle(status string) lipgloss.Style {
 	switch status {
 	case "Direct", "Granted", "Active", "Running":
-		return mint
+		return accent
 	case "Approval", "Prompt":
-		return amber.Bold(true)
+		return warning.Bold(true)
 	case "Pending":
-		return violet
+		return emphasis
 	case "Unavailable", "Expired":
-		return coral.Bold(true)
+		return danger.Bold(true)
 	default:
-		return muted
+		return text
 	}
 }
 
@@ -62,12 +62,12 @@ func (m *model) details() []string {
 	kind := resource.Render(resourceLabel(r.Type))
 	state := statusStyle(r.Status).Render(printable(r.Status))
 	field := func(label, value string) string {
-		return muted.Render(cell(label, 9)) + value
+		return text.Render(cell(label, 9)) + value
 	}
 	if m.page == sessions {
 		if r.Remote {
 			left := remaining(r.Expiry, m.now)
-			tone := mint
+			tone := accent
 			if left == "Expired" || left == "Unknown" {
 				tone = statusStyle(left)
 			}
@@ -76,7 +76,7 @@ func (m *model) details() []string {
 		if !m.wide() {
 			return []string{kind + " · " + name, printable(r.Endpoint)}
 		}
-		return []string{name, kind + " · " + state, printable(r.Endpoint), muted.Render("Local process status only")}
+		return []string{name, kind + " · " + state, printable(r.Endpoint), text.Render("Local process status only")}
 	}
 	checks := printable(r.Checks)
 	if checks == "" {
@@ -84,7 +84,7 @@ func (m *model) details() []string {
 	}
 	info := printable(r.Description)
 	if r.Blocked != "" {
-		info = coral.Render(printable(r.Blocked))
+		info = danger.Render(printable(r.Blocked))
 	}
 	if !m.wide() {
 		if r.Blocked == "" {
@@ -152,14 +152,11 @@ func (m *model) table(width int) []string {
 			if i == m.cursor {
 				line = selected.Render(name + kind + access)
 			} else {
-				label, tone := text, statusStyle(r.Status)
-				if r.Blocked != "" {
-					label = muted
-				}
+				tone := statusStyle(r.Status)
 				if r.Remote && (status == "Expired" || status == "Unknown") {
 					tone = statusStyle(status)
 				}
-				line = label.Render(name) + resource.Render(kind) + tone.Render(access)
+				line = name + resource.Render(kind) + tone.Render(access)
 			}
 		} else if i == 0 && m.busy == "" {
 			empty := "No matches"
@@ -180,7 +177,7 @@ func (m *model) table(width int) []string {
 			if m.data.Error != "" && !m.manual {
 				empty = m.data.Error
 			}
-			line = muted.Render(cell(empty, left))
+			line = text.Render(cell(empty, left))
 		}
 		lines = append(lines, line)
 	}
@@ -195,12 +192,12 @@ func (m *model) table(width int) []string {
 		}
 		return lines
 	}
-	side := []string{violet.Render("DETAILS")}
+	side := []string{emphasis.Render("DETAILS")}
 	for _, s := range details {
 		side = append(side, strings.Split(ansi.Wrap(s, width-left-3, ""), "\n")...)
 	}
 	for i := range lines {
-		lines[i] += muted.Render(" │ ")
+		lines[i] += rule.Render(" │ ")
 		if i < len(side) {
 			lines[i] += side[i]
 		}
@@ -217,44 +214,44 @@ func (m *model) action() string {
 		return heading.Render(label + "…")
 	}
 	if m.notice != "" {
-		return amber.Render(printable(m.notice))
+		return warning.Render(printable(m.notice))
 	}
 	if m.page == requests {
-		return amber.Render("Read only   Ctrl+R to refresh")
+		return warning.Render("Read only   Ctrl+R to refresh")
 	}
 	if m.page == sessions {
 		if len(m.visible) == 0 {
-			return muted.Render("Ctrl+R Refresh")
+			return text.Render("Ctrl+R Refresh")
 		}
 		if m.selected().Remote {
-			return mint.Render(m.button() + "  Enter   Review new access")
+			return accent.Render(m.button() + "  Enter   Review new access")
 		}
-		return mint.Render(m.button() + "  Enter   Focus pane")
+		return accent.Render(m.button() + "  Enter   Focus pane")
 	}
 	if m.selected().Blocked != "" {
-		return coral.Bold(true).Render("Unavailable for launch")
+		return danger.Bold(true).Render("Unavailable for launch")
 	}
 	if !m.manual && len(m.visible) == 0 {
-		return muted.Render("Ctrl+R Refresh   Ctrl+P Path")
+		return text.Render("Ctrl+R Refresh   Ctrl+P Path")
 	}
 	choices, i := m.modes()
-	return mint.Render(m.button() + "  Enter   " + choices[i])
+	return accent.Render(m.button() + "  Enter   " + choices[i])
 }
 
 func (m *model) View() tea.View {
 	width := max(1, m.width-2*leftMargin)
-	header := highlight.Render("∞ Infisical") + "  " + muted.Render("PAM")
+	header := highlight.Render("∞ Infisical") + "  " + text.Render("PAM")
 	if m.demo {
-		header += amber.Render("  DEMO")
+		header += warning.Render("  DEMO")
 	}
 	caption := ansi.Truncate(printable(m.data.Caption), max(0, width-lipgloss.Width(header)-6), "…")
 	pad := max(1, width-lipgloss.Width(header)-lipgloss.Width(caption)-5)
 	nav, _ := m.navigation(-1)
-	lines := []string{header + strings.Repeat(" ", pad) + violet.Render(caption) + muted.Render("  [x]"), nav}
+	lines := []string{header + strings.Repeat(" ", pad) + emphasis.Render(caption) + text.Render("  [x]"), nav}
 	if m.form != nil {
 		lines = m.formView(width)
 	} else if m.help {
-		lines = append(lines, "", mint.Render("Keyboard shortcuts"),
+		lines = append(lines, "", accent.Render("Keyboard shortcuts"),
 			"← →       Switch views in the full browser",
 			"↑ ↓       Select a row     PgUp / PgDn  Page",
 			"Ctrl+T    Cycle types      Ctrl+G       Cycle folders",
@@ -278,7 +275,7 @@ func (m *model) View() tea.View {
 			filters = "  ·  " + printable(filters)
 		}
 		lines = append(lines, m.divider(width),
-			mint.Render(label+"  ")+tail+"▏  "+muted.Render(count)+violet.Render(filters), m.matchHint())
+			accent.Render(label+"  ")+tail+"▏  "+text.Render(count)+emphasis.Render(filters), m.matchHint())
 		lines = append(lines, m.table(width)...)
 		hints, _ := m.footer(-1)
 		summary := ""
@@ -298,7 +295,7 @@ func (m *model) View() tea.View {
 				action = ""
 			}
 		}
-		lines = append(lines, muted.Render(summary), action, muted.Render(hints))
+		lines = append(lines, text.Render(summary), action, text.Render(hints))
 	}
 	if m.tooSmall() {
 		lines = []string{"Enlarge pane · Esc to exit"}
@@ -308,6 +305,13 @@ func (m *model) View() tea.View {
 		lines[i] = ansi.Truncate(strings.Repeat(" ", leftMargin)+line, max(0, m.width), "…")
 	}
 	view := tea.NewView(strings.Join(lines, "\n"))
+	if m.showLogo() && m.mark.ready() && !m.help && m.form == nil {
+		view.Images = []tea.Image{{
+			Image: m.mark.render(m.frame, m.motion),
+			X:     leftMargin + (width-logoWidth)/2, Y: firstRow - 1 + m.logoStart(),
+			Width: logoWidth, Height: len(logo),
+		}}
+	}
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
 	return view

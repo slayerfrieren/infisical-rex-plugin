@@ -34,22 +34,22 @@ func controls(items []control, x int) (string, string) {
 
 func (m *model) navigation(x int) (string, string) {
 	if m.overlay {
-		return violet.Render(titles[m.page]), ""
+		return emphasis.Render(titles[m.page]), ""
 	}
-	items := []control{{muted.Render("←"), "left"}}
+	items := []control{{text.Render("←"), "left"}}
 	for i, title := range titles[:quick] {
 		label := title
 		if m.width < 51 {
 			label = label[:3]
 		}
 		if page(i) == m.page {
-			label = violet.Render("[" + label + "]")
+			label = emphasis.Render("[" + label + "]")
 		} else {
-			label = muted.Render(label)
+			label = text.Render(label)
 		}
 		items = append(items, control{label, title})
 	}
-	items = append(items, control{muted.Render("→"), "right"})
+	items = append(items, control{text.Render("→"), "right"})
 	return controls(items, x)
 }
 

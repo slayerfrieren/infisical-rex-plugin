@@ -164,7 +164,7 @@ func (f *wizard) buttons(y, x int) (string, string) {
 			confirm = "[Request access]"
 		}
 		if f.field == 2 {
-			confirm = mint.Render(confirm)
+			confirm = accent.Render(confirm)
 		}
 		return controls([]control{{"[Cancel]", "cancel"}, {confirm, "confirm"}}, x)
 	}
@@ -194,8 +194,8 @@ func (m *model) formView(width int) []string {
 		heading += " · DEMO"
 	}
 	lines := make([]string, 13)
-	lines[0] = mint.Render(heading) + strings.Repeat(" ", max(0, width-ansi.StringWidth(heading)-3)) + muted.Render("[x]")
-	lines[1] = violet.Render(printable(f.launch.Path))
+	lines[0] = accent.Render(heading) + strings.Repeat(" ", max(0, width-ansi.StringWidth(heading)-3)) + text.Render("[x]")
+	lines[1] = emphasis.Render(printable(f.launch.Path))
 	lines[2] = printable(f.launch.Mode + "  ·  " + r.Status + "  " + r.Checks)
 	limit := ""
 	if r.Maximum > 0 {
@@ -203,7 +203,7 @@ func (m *model) formView(width int) []string {
 	}
 	lines[4] = "Duration   " + f.duration + limit
 	if f.field == 0 {
-		lines[4] = mint.Render("Duration   " + f.duration + "▏" + limit)
+		lines[4] = accent.Render("Duration   " + f.duration + "▏" + limit)
 	}
 	lines[5], _ = f.buttons(5, -1)
 	lines[7] = "Audit reason (optional)"
@@ -216,31 +216,31 @@ func (m *model) formView(width int) []string {
 	}
 	lines[8] = input
 	if f.field == 1 {
-		lines[8] = mint.Render(input + "▏")
+		lines[8] = accent.Render(input + "▏")
 	}
-	lines[9] = muted.Render("Recorded by Infisical · avoid secrets")
+	lines[9] = text.Render("Recorded by Infisical · avoid secrets")
 	if m.demo {
-		lines[9] = muted.Render("Simulation · no access request sent")
+		lines[9] = text.Render("Simulation · no access request sent")
 	}
 	if f.problem != "" {
 		if f.field == 0 {
-			lines[6] = coral.Render(f.problem)
+			lines[6] = danger.Render(f.problem)
 		} else {
-			lines[9] = coral.Render(f.problem)
+			lines[9] = danger.Render(f.problem)
 		}
 	} else if f.field == 2 {
 		reason := strings.TrimSpace(f.reason)
 		if reason == "" {
 			reason = "No reason supplied"
 		}
-		lines[10] = violet.Render("Review  ·  " + f.duration + "  ·  " + reason)
+		lines[10] = emphasis.Render("Review  ·  " + f.duration + "  ·  " + reason)
 	}
 	lines[11], _ = f.buttons(11, -1)
-	lines[12] = muted.Render("Tab Move   Enter Next   Esc Back")
+	lines[12] = text.Render("Tab Move   Enter Next   Esc Back")
 	if f.field == 2 {
-		lines[12] = mint.Render("Enter Submit   Esc Back")
+		lines[12] = accent.Render("Enter Submit   Esc Back")
 	}
-	lines[3] = muted.Render("Profile    " + printable(f.launch.Profile))
+	lines[3] = text.Render("Profile    " + printable(f.launch.Profile))
 	if m.height >= 17 {
 		lines = append(lines, "", m.divider(width), resource.Render(resourceLabel(r.Type)+"  "+printable(r.Template)))
 		if r.Expiry != "" {

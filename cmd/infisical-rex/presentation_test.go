@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"image"
+	"image/color"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -112,12 +116,21 @@ func TestLogoAndTransition(t *testing.T) {
 	m.busy = "catalog"
 	m.width, m.height = 34, 18
 	first := m.View().Content
-	for frame := range 90 {
+	for _, line := range logo {
+		if ansi.StringWidth(line) != logoWidth {
+			t.Fatalf("unexpected logo width: %q", line)
+		}
+	}
+	for frame := range logoFrames {
 		m.frame = frame
 		v := m.View().Content
 		if ansi.Strip(v) != ansi.Strip(first) || strings.Count(v, "Loading accounts") != 1 {
 			t.Fatal("logo shifted", frame)
 		}
+	}
+	m.frame = logoFrames
+	if first != m.View().Content {
+		t.Fatal("logo does not loop cleanly")
 	}
 	m.busy = ""
 	m.transition(nil)
@@ -131,6 +144,80 @@ func TestLogoAndTransition(t *testing.T) {
 	}
 	if m.advanceSweep(sweepTick{m.sweepID, m.sweepStart.Add(time.Second)}) != nil || m.sweep != 0 {
 		t.Fatal("transition didn't stop")
+	}
+}
+
+func TestRexThemeColors(t *testing.T) {
+	m := loaded(accounts)
+	check := func() string {
+		t.Helper()
+		view := m.View().Content
+		if strings.Contains(view, "38;") || strings.Contains(view, "48;") {
+			t.Fatal("browser bypassed the terminal palette")
+		}
+		return view
+	}
+	if !strings.Contains(check(), "\x1b[1;7m›") {
+		t.Fatal("selection must reverse the terminal's default colors")
+	}
+	m.input("post")
+	check()
+	m.activate(true)
+	check()
+	m.form = nil
+	m.motion = true
+	m.busy = "catalog"
+	m.frame = logoFrames / 2
+	check()
+}
+
+func TestHalftoneLoading(t *testing.T) {
+	m := loaded(accounts)
+	m.busy, m.motion = "catalog", true
+	m.Update(tea.ImageSupportMsg{Protocol: tea.ImageProtocolKitty})
+	m.Update(uv.UnknownOscEvent("\x1b]4;1;rgb:ff/00/00\a"))
+	if len(m.View().Images) != 0 {
+		t.Fatal("missing theme color should use fallback")
+	}
+	m.Update(uv.UnknownOscEvent("\x1b]4;6;rgb:aaaa/bbbb/cccc\x1b\\"))
+	first := m.View()
+	if len(first.Images) != 1 || strings.Contains(first.Content, "⣿") {
+		t.Fatal("expected one native image without text behind it")
+	}
+	if m.mark.ink != (color.NRGBA{0xaa, 0xbb, 0xcc, 255}) {
+		t.Fatal("wrong theme color")
+	}
+	frame := first.Images[0].Image.(*image.NRGBA)
+	if frame.NRGBAAt(0, 0).A != 0 {
+		t.Fatal("logo background must be transparent")
+	}
+	m.frame = logoFrames / 2
+	next := m.View().Images[0].Image.(*image.NRGBA)
+	if bytes.Equal(frame.Pix, next.Pix) {
+		t.Fatal("no motion")
+	}
+	m.frame = logoFrames
+	if !bytes.Equal(frame.Pix, m.View().Images[0].Image.(*image.NRGBA).Pix) {
+		t.Fatal("halftone loop is discontinuous")
+	}
+	m.motion = false
+	still := m.View().Images[0].Image
+	m.frame++
+	if still != m.View().Images[0].Image {
+		t.Fatal("reduced motion redrew the image")
+	}
+	m.Update(uv.UnknownOscEvent("\x1b]4;6;rgb:33/66/99\a"))
+	if still == m.View().Images[0].Image || m.mark.ink.R != 0x33 {
+		t.Fatal("ignored new theme")
+	}
+	m.height = 17
+	if len(m.View().Images) != 0 {
+		t.Fatal("image in compact pane")
+	}
+	m.height = 24
+	m.done(result{request{Op: "catalog"}, sample()})
+	if len(m.View().Images) != 0 {
+		t.Fatal("image survived catalog load")
 	}
 }
 

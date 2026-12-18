@@ -9,6 +9,7 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 )
 
 type page int
@@ -26,6 +27,7 @@ var titles = []string{"Accounts", "Sessions", "Requests", "Favorites", "Quick co
 var basicModes = []string{"Connect", "Proxy + Shell", "Proxy"}
 
 type model struct {
+	mark                                       halftone
 	sweep                                      float64
 	sweepID, frame                             int
 	sweepStart, motionStart                    time.Time
@@ -60,6 +62,10 @@ func (m *model) start(req request) tea.Cmd {
 	m.busy = req.Op
 	service := m.service
 	cmds := []tea.Cmd{func() tea.Msg { return result{req, service(req)} }}
+	if m.loading() && !m.overlay {
+		// Recheck ANSI cyan in case the theme changed between loads.
+		cmds = append(cmds, tea.Raw("\x1b]4;6;?\x1b\\"))
+	}
 	if m.motion {
 		m.frame, m.motionStart = 0, time.Now()
 		m.spinner.Spinner = spinner.MiniDot
@@ -88,10 +94,14 @@ func (m *model) load() tea.Cmd {
 }
 
 func (m *model) Init() tea.Cmd {
-	if m.popup {
-		return tea.Batch(m.start(request{Op: "catalog", Restore: true}), tick())
+	var graphics tea.Cmd
+	if !m.overlay {
+		graphics = tea.RequestImageSupport
 	}
-	return tea.Batch(m.load(), tick())
+	if m.popup {
+		return tea.Batch(m.start(request{Op: "catalog", Restore: true}), tick(), graphics)
+	}
+	return tea.Batch(m.load(), tick(), graphics)
 }
 
 func (m *model) done(r result) tea.Cmd {
@@ -448,6 +458,10 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.ImageSupportMsg:
+		m.mark.graphics = msg.Protocol == tea.ImageProtocolKitty
+	case uv.UnknownOscEvent:
+		m.mark.palette(string(msg))
 	case sweepTick:
 		return m, m.advanceSweep(msg)
 	case clockTick:
