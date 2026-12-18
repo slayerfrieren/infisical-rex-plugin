@@ -1,111 +1,126 @@
 package main
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"math"
 	"strings"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
-// Sample a rotating octahedron in character cells. The spinner supplies the
-// clock only while an operation is pending. No extra I/O or artificial delay.
-func crystal(frame int) []string {
-	const w, h = 25, 9
-	type point struct{ x, y, z float64 }
-	var pixels [h][w]byte
-	var depth [h][w]float64
-	plot := func(p point, mark byte) {
-		x, y := 12+int(math.Round(p.x*8)), 4+int(math.Round(p.y*3.4))
-		if x >= 0 && x < w && y >= 0 && y < h && (pixels[y][x] == 0 || depth[y][x] < p.z) {
-			pixels[y][x], depth[y][x] = mark, p.z
-		}
+const frameInterval = time.Second / 30
+
+// Half blocks keep the two loops connected even on an 18-row popup.
+var logo = [...]string{
+	"    ▄██████▄      ▄██████▄    ",
+	"  ▄███▀▀▀▀███▄  ▄███▀▀▀▀███▄  ",
+	" ███▀      ▀██▄▄██▀      ▀███ ",
+	"███         ██████         ███",
+	"███         ██████         ███",
+	" ███▄      ▄██▀▀██▄      ▄███ ",
+	"  ▀███▄▄▄▄███▀  ▀███▄▄▄▄███▀  ",
+	"    ▀██████▀      ▀██████▀    ",
+}
+
+var glint = func() []lipgloss.Style {
+	var styles []lipgloss.Style
+	for _, c := range []string{"#F8FAE6", "#F6F9D8", "#F4F8C9", "#F2F8BB", "#F1F7AC", "#EFF69E", "#EDF58F", "#EBF481", "#E9F472", "#E8F364", volt} {
+		styles = append(styles, lipgloss.NewStyle().Foreground(lipgloss.Color(c)))
 	}
-	a := float64(frame) * math.Pi / 18
-	var v [6]point
-	v[4], v[5] = point{0, -1.2, -.25}, point{0, 1.2, .25}
-	for i := range 4 {
-		angle := a + float64(i)*math.Pi/2
-		v[i] = point{math.Cos(angle), -.29 * math.Sin(angle), math.Sin(angle)}
+	return styles
+}()
+
+func (m *model) showLogo() bool {
+	return m.loading() && !m.overlay && !m.tooSmall() && m.height >= 18
+}
+
+func (m *model) loadingPanel(width int) []string {
+	lines := make([]string, max(0, m.height-8))
+	if !m.showLogo() {
+		return lines
 	}
-	for i := range 4 {
-		for _, j := range []int{(i + 1) % 4, 4, 5} {
-			for k := range 24 {
-				t := float64(k) / 24
-				p := point{v[i].x*(1-t) + v[j].x*t, v[i].y*(1-t) + v[j].y*t, v[i].z*(1-t) + v[j].z*t}
-				mark := byte('.')
-				if p.z >= 0 {
-					mark = '+'
-				}
-				if p.z > .53 {
-					mark = '#'
-				}
-				plot(p, mark)
-			}
-		}
+	frame := 0
+	if m.motion {
+		frame = m.frame
 	}
-	for i := range 100 {
-		b := float64(i) * math.Pi / 50
-		mark := byte('.')
-		if i == frame*4%100 {
-			mark = '@'
-		}
-		plot(point{1.45 * math.Cos(b), .3*math.Sin(b) - .24*math.Cos(b), 1.4 * math.Sin(b)}, mark)
-	}
-	var lines []string
-	for _, line := range pixels {
+	start := (len(lines) - len(logo) - 2) / 2
+	pad := strings.Repeat(" ", (width-lipgloss.Width(logo[0]))/2)
+	// Trace the infinity sign in cell coordinates. Only the light moves.
+	a := 2 * math.Pi * float64(frame%90) / 90
+	s := math.Sin(a)
+	x := 14.5 + 13*s
+	y := 3.5 + 2.1*math.Sin(2*a)/(1-.52*s*s)
+	for j, line := range logo {
 		var out strings.Builder
+		i := 0
 		for _, ch := range line {
-			switch ch {
-			case 0:
+			if ch == ' ' {
 				out.WriteByte(' ')
-			case '.':
-				out.WriteString(violet.Render("."))
-			default:
-				out.WriteString(mint.Render(string(ch)))
+			} else {
+				d := math.Hypot(float64(i)-x, 2*(float64(j)-y))
+				shade := 0
+				if m.motion {
+					shade = max(0, len(glint)-1-int(d*1.55))
+				}
+				out.WriteString(glint[shade].Render(string(ch)))
 			}
+			i++
 		}
-		lines = append(lines, out.String())
+		lines[start+j] = pad + out.String()
 	}
+	label := m.action()
+	lines[start+len(logo)+1] = strings.Repeat(" ", max(0, (width-lipgloss.Width(label))/2)) + label
 	return lines
 }
 
-func icon(kind string) string {
-	switch kind {
-	case "ssh":
-		return ">_"
-	case "postgres", "mysql", "mongodb", "mssql", "clickhouse", "redis":
-		return "▤ "
-	case "kubernetes":
-		return "⎈ "
-	case "aws", "aws-iam", "azure", "gcp":
-		return "☁ "
-	case "PAM proxy":
-		return "⇄ "
-	default:
-		return "◇ "
-	}
+type sweepTick struct {
+	id int
+	at time.Time
 }
-
-type sweepTick int
 
 func (m *model) transition(cmd tea.Cmd) tea.Cmd {
 	if !m.motion || m.overlay {
 		return cmd
 	}
 	m.sweepID++
-	m.sweep = 1
+	m.sweepStart = time.Now()
+	m.sweep = 0
 	return tea.Batch(cmd, sweepAfter(m.sweepID))
 }
 
 func sweepAfter(id int) tea.Cmd {
-	return tea.Tick(28*time.Millisecond, func(time.Time) tea.Msg { return sweepTick(id) })
+	return tea.Tick(time.Second/60, func(t time.Time) tea.Msg { return sweepTick{id, t} })
+}
+
+func (m *model) advanceSweep(msg sweepTick) tea.Cmd {
+	if msg.id != m.sweepID {
+		return nil
+	}
+	t := float64(msg.at.Sub(m.sweepStart)) / float64(340*time.Millisecond)
+	if t >= 1 {
+		m.sweep = 0
+		return nil
+	}
+	m.sweep = t * t * (3 - 2*t)
+	return sweepAfter(m.sweepID)
 }
 
 func (m *model) divider(width int) string {
 	if m.sweep == 0 {
 		return muted.Render(strings.Repeat("─", width))
 	}
-	left := width * m.sweep / 7
-	n := min(6, width-left)
-	return muted.Render(strings.Repeat("─", left)) + mint.Render(strings.Repeat("━", n)) + muted.Render(strings.Repeat("─", width-left-n))
+	radius := max(4, width/9)
+	center := int(m.sweep*float64(width+2*radius)) - radius
+	// Emit whole runs so a wide pane needs only seven style changes.
+	i := 0
+	run := func(end int, style lipgloss.Style) string {
+		end = min(width, max(i, end))
+		part := style.Render(strings.Repeat("─", end-i))
+		i = end
+		return part
+	}
+	return run(center-radius, muted) + run(center-radius*2/3, violet) +
+		run(center-radius/3, resource) + run(center+radius/3, highlight) +
+		run(center+radius*2/3, resource) + run(center+radius, violet) + run(width, muted)
 }

@@ -42,7 +42,7 @@ func (m *model) review(account row, req request) {
 	m.form = &wizard{account: account, launch: req, duration: durationText(seconds), field: 1}
 }
 
-func (f *wizard) validate() string {
+func (f *wizard) durationError() string {
 	d, err := time.ParseDuration(f.duration)
 	if err != nil || d <= 0 || len(f.duration) > 32 || !durationPattern.MatchString(f.duration) {
 		return "Use a positive duration such as 30m or 1h15m."
@@ -50,10 +50,20 @@ func (f *wizard) validate() string {
 	if limit := f.account.Maximum; limit > 0 && d/time.Second > time.Duration(limit) {
 		return "Maximum duration is " + durationText(limit) + "."
 	}
+	return ""
+}
+
+func (f *wizard) validate() string {
+	if problem := f.durationError(); problem != "" {
+		f.field, f.replace = 0, true
+		return problem
+	}
 	if f.account.NeedsReason && strings.TrimSpace(f.reason) == "" {
+		f.field = 1
 		return "An audit reason is required."
 	}
 	if utf8.RuneCountInString(f.reason) > 500 {
+		f.field = 1
 		return "Use at most 500 characters."
 	}
 	return ""
@@ -118,6 +128,10 @@ func (m *model) formKey(key, text string) tea.Cmd {
 		f.replace = false
 	case "enter", "confirm":
 		if key == "enter" && f.field == 0 {
+			if f.problem = f.durationError(); f.problem != "" {
+				f.replace = true
+				return nil
+			}
 			f.field = 1
 			return nil
 		}
@@ -208,7 +222,19 @@ func (m *model) formView(width int) []string {
 	if m.demo {
 		lines[9] = muted.Render("Simulation · no access request sent")
 	}
-	lines[10] = amber.Render(f.problem)
+	if f.problem != "" {
+		if f.field == 0 {
+			lines[6] = coral.Render(f.problem)
+		} else {
+			lines[9] = coral.Render(f.problem)
+		}
+	} else if f.field == 2 {
+		reason := strings.TrimSpace(f.reason)
+		if reason == "" {
+			reason = "No reason supplied"
+		}
+		lines[10] = violet.Render("Review  ·  " + f.duration + "  ·  " + reason)
+	}
 	lines[11], _ = f.buttons(11, -1)
 	lines[12] = muted.Render("Tab Move   Enter Next   Esc Back")
 	if f.field == 2 {
@@ -216,7 +242,7 @@ func (m *model) formView(width int) []string {
 	}
 	lines[3] = muted.Render("Profile    " + printable(f.launch.Profile))
 	if m.height >= 17 {
-		lines = append(lines, "", m.divider(width), muted.Render(icon(r.Type)+"  "+printable(r.Type+"  "+r.Template)))
+		lines = append(lines, "", m.divider(width), resource.Render(resourceLabel(r.Type)+"  "+printable(r.Template)))
 		if r.Expiry != "" {
 			lines = append(lines, "Grant expires  "+localStamp(r.Expiry))
 		}

@@ -7,20 +7,54 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
+// Each page keeps just its navigation while the browser stays open.
+func (m *model) currentState() *browserState {
+	return &browserState{Page: m.page, ID: m.selected().ID, Query: m.query, Kind: m.kind, Folder: m.folder, Mode: m.mode}
+}
+
+func (m *model) setData(data response) {
+	// A local-only pane listing has no Infisical identity.
+	if data.Profile != "" {
+		scope := data.Profile + "\x00" + data.Caption
+		if m.scope != "" && m.scope != scope {
+			m.contexts = [quick]*browserState{}
+			if !m.loading() {
+				m.clear()
+			}
+		}
+		m.scope = scope
+	}
+	m.data = data
+}
+
+func (m *model) resumePage() {
+	state := m.contexts[m.page]
+	m.contexts[m.page] = nil
+	if state == nil || m.query != "" {
+		m.filter()
+		return
+	}
+	m.restoreSelection(state)
+}
+
 // Only the account browser's navigation survives a popup. A form, manual
 // path, reason or credential never becomes part of the saved state.
 func (m *model) snapshot() *request {
 	if m.manual || m.page == sessions || m.data.Profile == "" || m.loading() || len(m.query) > 512 {
 		return nil
 	}
-	state := &browserState{Page: m.page, ID: m.selected().ID, Query: m.query, Kind: m.kind, Folder: m.folder, Mode: m.mode}
-	return &request{Op: "save", Profile: m.data.Profile, Caption: m.data.Caption, State: state}
+	return &request{Op: "save", Profile: m.data.Profile, Caption: m.data.Caption, State: m.currentState()}
 }
 
 func (m *model) restore(state *browserState) {
 	if state == nil || m.query != "" || (state.Page != accounts && state.Page != favorites && state.Page != requests) {
+		m.filter()
 		return
 	}
+	m.restoreSelection(state)
+}
+
+func (m *model) restoreSelection(state *browserState) {
 	m.page = state.Page
 	m.query, m.kind, m.folder, m.mode = printable(state.Query), printable(state.Kind), printable(state.Folder), state.Mode
 	m.filter()
@@ -81,14 +115,16 @@ func (m *model) applyRefresh(msg refreshed) {
 	if msg.generation != m.generation || m.busy != "" || m.form != nil {
 		return
 	}
-	id := m.selected().ID
+	id, scope := m.selected().ID, m.scope
 	if msg.data.Error != "" {
 		m.data.Warning = "Refresh failed · Ctrl+R to retry"
 		return
 	}
-	m.data = msg.data
+	m.setData(msg.data)
 	m.filter()
-	m.selectID(id)
+	if m.data.Profile == "" || m.scope == scope {
+		m.selectID(id)
+	}
 }
 
 func localStamp(raw string) string {

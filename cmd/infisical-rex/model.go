@@ -26,8 +26,12 @@ var titles = []string{"Accounts", "Sessions", "Requests", "Favorites", "Quick co
 var basicModes = []string{"Connect", "Proxy + Shell", "Proxy"}
 
 type model struct {
-	sweep, sweepID                             int
-	frame                                      int
+	sweep                                      float64
+	sweepID, frame                             int
+	sweepStart, motionStart                    time.Time
+	contexts                                   [quick]*browserState
+	scope                                      string
+	total                                      int
 	form                                       *wizard
 	now, nextRefresh                           time.Time
 	generation                                 int
@@ -45,10 +49,7 @@ type model struct {
 func newModel(p page, service backend, demo bool) *model {
 	m := &model{page: p, overlay: p == quick || p == sessions, service: service, demo: demo,
 		now: time.Now(), width: 80, height: 24, motion: os.Getenv("INFISICAL_REX_REDUCED_MOTION") != "1",
-		spinner: spinner.New(spinner.WithSpinner(spinner.Spinner{
-			Frames: []string{"[=    ]", "[==   ]", "[ === ]", "[   ==]", "[    =]", "[   ==]", "[ === ]", "[==   ]"},
-			FPS:    time.Second / 9,
-		}))}
+		spinner: spinner.New(spinner.WithSpinner(spinner.MiniDot))}
 	return m
 }
 
@@ -60,6 +61,11 @@ func (m *model) start(req request) tea.Cmd {
 	service := m.service
 	cmds := []tea.Cmd{func() tea.Msg { return result{req, service(req)} }}
 	if m.motion {
+		m.frame, m.motionStart = 0, time.Now()
+		m.spinner.Spinner = spinner.MiniDot
+		if m.showLogo() {
+			m.spinner.Spinner.FPS = frameInterval
+		}
 		cmds = append(cmds, m.spinner.Tick)
 	}
 	if !m.demo {
@@ -71,6 +77,7 @@ func (m *model) start(req request) tea.Cmd {
 func (m *model) load() tea.Cmd {
 	m.data = response{}
 	m.visible = nil
+	m.total = 0
 	m.cursor = 0
 	m.mode, m.notice = "", ""
 	op := "catalog"
@@ -88,15 +95,21 @@ func (m *model) Init() tea.Cmd {
 }
 
 func (m *model) done(r result) tea.Cmd {
-	m.busy = ""
 	m.notice = r.data.Error
-	if r.req.Op == "catalog" || r.req.Op == "panes" {
-		m.data = r.data
+	loading := r.req.Op == "catalog" || r.req.Op == "panes"
+	if loading {
+		m.setData(r.data)
 		m.nextRefresh = time.Now().Add(30 * time.Second)
-		if r.req.Restore {
+		switch {
+		case r.req.Restore:
 			m.restore(r.data.State)
+		case !m.overlay && r.data.Error == "":
+			m.resumePage()
+		default:
+			m.filter()
 		}
 	}
+	m.busy = ""
 	if m.notice == "" {
 		switch r.req.Op {
 		case "star":
@@ -134,7 +147,9 @@ func (m *model) done(r result) tea.Cmd {
 			}
 		}
 	}
-	m.filter()
+	if !loading {
+		m.filter()
+	}
 	if !m.demo {
 		return tea.Raw(status("blocked:kind=question"))
 	}
@@ -155,13 +170,14 @@ func (m *model) included(r row) bool {
 
 func (m *model) filter() {
 	m.visible = m.visible[:0]
+	m.total = 0
 	terms := strings.Fields(strings.ToLower(m.query))
 	for i, r := range m.data.Rows {
-		if m.manual || !m.included(r) || (m.kind != "" && r.Type != m.kind) || (m.folder != "" && folderOf(r) != m.folder) {
+		if m.manual || !m.included(r) {
 			continue
 		}
-		haystack := strings.ToLower(strings.Join([]string{r.Path, r.Type, r.Status, r.Template}, " "))
-		if slices.ContainsFunc(terms, func(term string) bool { return !strings.Contains(haystack, term) }) {
+		m.total++
+		if (m.kind != "" && r.Type != m.kind) || (m.folder != "" && folderOf(r) != m.folder) || !r.matches(terms, nil) {
 			continue
 		}
 		m.visible = append(m.visible, i)
@@ -181,13 +197,14 @@ func (m *model) changePage(target page) tea.Cmd {
 	}
 	m.generation++
 	previous := m.page
+	m.contexts[previous] = m.currentState()
 	m.page = target
 	m.clear()
 	m.notice = ""
 	if previous == sessions || target == sessions || m.data.Profile == "" {
 		return m.transition(m.load())
 	}
-	m.filter()
+	m.resumePage()
 	return m.transition(nil)
 }
 
@@ -361,6 +378,9 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 		return m.changePage(page((int(m.page) + step + int(quick)) % int(quick)))
 	case "ctrl+r":
 		m.clear()
+		if !m.overlay {
+			m.contexts[m.page] = nil
+		}
 		return m.load()
 	case "ctrl+p":
 		if !editable {
@@ -429,14 +449,7 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case sweepTick:
-		if int(msg) == m.sweepID && m.sweep > 0 {
-			m.sweep++
-			if m.sweep == 7 {
-				m.sweep = 0
-				return m, nil
-			}
-			return m, sweepAfter(m.sweepID)
-		}
+		return m, m.advanceSweep(msg)
 	case clockTick:
 		return m, m.onTick(time.Time(msg))
 	case refreshed:
@@ -472,7 +485,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.motion && m.busy != "" {
 			var cmd tea.Cmd
 			m.spinner, cmd = m.spinner.Update(msg)
-			m.frame++
+			if cmd != nil {
+				m.frame = max(0, int(msg.Time.Sub(m.motionStart)/frameInterval))
+			}
 			return m, cmd
 		}
 	}

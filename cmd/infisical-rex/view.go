@@ -9,13 +9,35 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+const volt = "#E6F256"
+
 var (
-	mint     = lipgloss.NewStyle().Foreground(lipgloss.Color("#63E6CB")).Bold(true)
-	violet   = lipgloss.NewStyle().Foreground(lipgloss.Color("#BAA7FF")).Bold(true)
-	muted    = lipgloss.NewStyle().Foreground(lipgloss.Color("#93A7C1"))
-	amber    = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFCA80"))
-	selected = lipgloss.NewStyle().Background(lipgloss.Color("#153D48")).Foreground(lipgloss.Color("#97FBE9")).Bold(true)
+	highlight = lipgloss.NewStyle().Foreground(lipgloss.Color(volt)).Bold(true)
+	text      = lipgloss.NewStyle().Foreground(lipgloss.Color("#F5F3FF"))
+	heading   = text.Bold(true)
+	muted     = lipgloss.NewStyle().Foreground(lipgloss.Color("#BBC9E0"))
+	resource  = lipgloss.NewStyle().Foreground(lipgloss.Color("#A9D6FF"))
+	mint      = lipgloss.NewStyle().Foreground(lipgloss.Color("#65F4D5")).Bold(true)
+	violet    = lipgloss.NewStyle().Foreground(lipgloss.Color("#CFB7FF")).Bold(true)
+	amber     = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFD47D"))
+	coral     = lipgloss.NewStyle().Foreground(lipgloss.Color("#FF9FAF"))
+	selected  = lipgloss.NewStyle().Background(lipgloss.Color(volt)).Foreground(lipgloss.Color("#0D0F12")).Bold(true)
 )
+
+func statusStyle(status string) lipgloss.Style {
+	switch status {
+	case "Direct", "Granted", "Active", "Running":
+		return mint
+	case "Approval", "Prompt":
+		return amber.Bold(true)
+	case "Pending":
+		return violet
+	case "Unavailable", "Expired":
+		return coral.Bold(true)
+	default:
+		return muted
+	}
+}
 
 func cell(s string, width int) string {
 	s = ansi.Truncate(printable(s), max(0, width), "…")
@@ -36,66 +58,77 @@ func (m *model) details() []string {
 	if r.ID == "" {
 		return nil
 	}
+	name := heading.Render(printable(r.Path))
+	kind := resource.Render(resourceLabel(r.Type))
+	state := statusStyle(r.Status).Render(printable(r.Status))
+	field := func(label, value string) string {
+		return muted.Render(cell(label, 9)) + value
+	}
 	if m.page == sessions {
 		if r.Remote {
-			return []string{r.Path, "Time left   " + remaining(r.Expiry, m.now), r.Type, "Started  " + localStamp(r.Started), "Expires  " + localStamp(r.Expiry), "", "Session " + r.ID, "Reconnect requests fresh access."}
+			left := remaining(r.Expiry, m.now)
+			tone := mint
+			if left == "Expired" || left == "Unknown" {
+				tone = statusStyle(left)
+			}
+			return []string{name, field("Time left", tone.Render(" "+left)), kind, field("Started", localStamp(r.Started)), field("Expires", localStamp(r.Expiry)), "", field("Session", printable(r.ID)), "Reconnect requests fresh access."}
 		}
 		if !m.wide() {
-			return []string{r.Type + " · " + r.Path, r.Endpoint}
+			return []string{kind + " · " + name, printable(r.Endpoint)}
 		}
-		return []string{r.Path, r.Type + " · " + r.Status, r.Endpoint, "Local process status only"}
+		return []string{name, kind + " · " + state, printable(r.Endpoint), muted.Render("Local process status only")}
 	}
-	checks := r.Checks
+	checks := printable(r.Checks)
 	if checks == "" {
 		checks = "None listed"
 	}
-	info := r.Description
+	info := printable(r.Description)
 	if r.Blocked != "" {
-		info = r.Blocked
+		info = coral.Render(printable(r.Blocked))
 	}
 	if !m.wide() {
 		if r.Blocked == "" {
-			info = "Checks   " + checks
+			info = field("Checks", checks)
 		}
-		return []string{r.Type + " · " + r.Path, info}
+		return []string{kind + " · " + name, info}
 	}
-	detail := []string{r.Path, icon(r.Type) + " " + r.Type + "  " + r.Template, "", "Access   " + r.Status, "Checks   " + checks}
+	detail := []string{name, kind + "  " + printable(r.Template), "", field("Access", state), field("Checks", checks)}
 	if r.Maximum > 0 {
-		detail = append(detail, fmt.Sprintf("Limit    %d min", r.Maximum/60))
+		detail = append(detail, field("Limit", fmt.Sprintf("%d min", r.Maximum/60)))
 	}
 	if r.Expiry != "" {
-		detail = append(detail, "Grant    "+remaining(r.Expiry, m.now))
+		detail = append(detail, field("Grant", remaining(r.Expiry, m.now)))
 	}
 	return append(detail, "", info)
 }
 
 func (m *model) table(width int) []string {
 	if m.loading() {
-		lines := make([]string, max(0, m.height-8))
-		if m.motion && m.height >= 18 && !m.overlay {
-			art := crystal(m.frame)
-			start := (len(lines) - len(art)) / 2
-			pad := strings.Repeat(" ", max(0, (width-25)/2))
-			for i, part := range art {
-				lines[start+i] = pad + part
-			}
-		}
-		return lines
+		return m.loadingPanel(width)
 	}
 	left := m.listWidth()
-	typ := 0
+	// Reserve real cells for both gutters, even when a value is truncated.
+	const accessWidth = 12
+	kindWidth := 0
 	if left >= 45 {
-		typ = 13
+		kindWidth = min(17, left-31)
 	}
-	nameWidth := max(1, left-typ-13)
-	render := func(name, kind, access string) string {
-		return cell(name, nameWidth) + cell(kind, typ) + cell(access, 13)
+	nameWidth := left - kindWidth - accessWidth
+	columns := func(name, kind, access string) (string, string, string) {
+		name = cell(name, nameWidth-2) + "  "
+		if kindWidth == 0 {
+			kind = ""
+		} else {
+			kind = cell(kind, kindWidth-2) + "  "
+		}
+		return name, kind, cell(access, accessWidth)
 	}
 	title, state := "ACCOUNT", "ACCESS"
 	if m.page == sessions {
 		title, state = "PANE / ACCOUNT", "STATE / LEFT"
 	}
-	lines := []string{muted.Render(render(title, "TYPE", state))}
+	a, b, c := columns(title, "TYPE", state)
+	lines := []string{heading.Render(a + b + c)}
 	count := m.capacity()
 	start := m.offset
 	for i := start; i < start+count; i++ {
@@ -110,19 +143,23 @@ func (m *model) table(width int) []string {
 			if i == m.cursor {
 				prefix = "› "
 			}
-			kind, status := r.Type, r.Status
+			kind, status := resourceLabel(r.Type), r.Status
 			if r.Remote {
-				kind = "PAM " + kind
+				kind = "PAM " + r.Type
 				status = remaining(r.Expiry, m.now)
 			}
-			if typ > 0 && m.page != sessions {
-				kind = icon(kind) + " " + kind
-			}
-			line = render(prefix+name, kind, status)
+			name, kind, access := columns(prefix+name, kind, status)
 			if i == m.cursor {
-				line = selected.Render(line)
-			} else if r.Blocked != "" {
-				line = muted.Render(line)
+				line = selected.Render(name + kind + access)
+			} else {
+				label, tone := text, statusStyle(r.Status)
+				if r.Blocked != "" {
+					label = muted
+				}
+				if r.Remote && (status == "Expired" || status == "Unknown") {
+					tone = statusStyle(status)
+				}
+				line = label.Render(name) + resource.Render(kind) + tone.Render(access)
 			}
 		} else if i == 0 && m.busy == "" {
 			empty := "No matches"
@@ -154,13 +191,13 @@ func (m *model) table(width int) []string {
 			if i < len(details) {
 				s = details[i]
 			}
-			lines = append(lines, muted.Render(printable(s)))
+			lines = append(lines, s)
 		}
 		return lines
 	}
 	side := []string{violet.Render("DETAILS")}
 	for _, s := range details {
-		side = append(side, strings.Split(ansi.Wrap(printable(s), width-left-3, ""), "\n")...)
+		side = append(side, strings.Split(ansi.Wrap(s, width-left-3, ""), "\n")...)
 	}
 	for i := range lines {
 		lines[i] += muted.Render(" │ ")
@@ -174,10 +211,10 @@ func (m *model) table(width int) []string {
 func (m *model) action() string {
 	if m.busy != "" {
 		label := map[string]string{"catalog": "Loading accounts", "panes": "Checking Rex panes", "star": "Saving favorite", "open": "Opening tab", "focus": "Focusing pane", "lookup": "Checking open tabs", "reconnect": "Checking account access"}[m.busy]
-		if m.motion && (!m.loading() || m.height < 18 || m.overlay) {
+		if m.motion && !m.showLogo() {
 			label = m.spinner.View() + "  " + label
 		}
-		return mint.Render(label)
+		return heading.Render(label + "…")
 	}
 	if m.notice != "" {
 		return amber.Render(printable(m.notice))
@@ -195,7 +232,7 @@ func (m *model) action() string {
 		return mint.Render(m.button() + "  Enter   Focus pane")
 	}
 	if m.selected().Blocked != "" {
-		return amber.Render("Unavailable for launch")
+		return coral.Bold(true).Render("Unavailable for launch")
 	}
 	if !m.manual && len(m.visible) == 0 {
 		return muted.Render("Ctrl+R Refresh   Ctrl+P Path")
@@ -206,7 +243,7 @@ func (m *model) action() string {
 
 func (m *model) View() tea.View {
 	width := max(1, m.width-2*leftMargin)
-	header := mint.Render("// INFISICAL") + "  " + muted.Render("PAM")
+	header := highlight.Render("∞ Infisical") + "  " + muted.Render("PAM")
 	if m.demo {
 		header += amber.Render("  DEMO")
 	}
@@ -232,7 +269,8 @@ func (m *model) View() tea.View {
 			label = "Path"
 		}
 		tail := m.query
-		if cut := lipgloss.Width(tail) - max(1, width-23); cut > 0 {
+		count := m.resultCount()
+		if cut := lipgloss.Width(tail) - max(1, width-len(label)-len(count)-6); cut > 0 {
 			tail = ansi.TruncateLeft(tail, cut, "…")
 		}
 		filters := strings.TrimSpace(m.kind + " " + m.folder)
@@ -240,7 +278,7 @@ func (m *model) View() tea.View {
 			filters = "  ·  " + printable(filters)
 		}
 		lines = append(lines, m.divider(width),
-			mint.Render(label+"  ")+tail+"▏  "+muted.Render(fmt.Sprintf("%d / %d", len(m.visible), len(m.data.Rows)))+violet.Render(filters), "")
+			mint.Render(label+"  ")+tail+"▏  "+muted.Render(count)+violet.Render(filters), m.matchHint())
 		lines = append(lines, m.table(width)...)
 		hints, _ := m.footer(-1)
 		summary := ""
@@ -251,9 +289,16 @@ func (m *model) View() tea.View {
 			summary = "Pending approvals   ·   Auto-refresh 30s"
 		}
 		if m.data.Warning != "" {
-			summary = m.data.Warning
+			summary = printable(m.data.Warning)
 		}
-		lines = append(lines, muted.Render(summary), m.action(), muted.Render(hints))
+		action := m.action()
+		if m.loading() {
+			hints = "Type to search   Esc Close"
+			if m.showLogo() {
+				action = ""
+			}
+		}
+		lines = append(lines, muted.Render(summary), action, muted.Render(hints))
 	}
 	if m.tooSmall() {
 		lines = []string{"Enlarge pane · Esc to exit"}

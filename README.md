@@ -5,17 +5,17 @@ Search Infisical PAM accounts, start connections and switch between them without
 Community project for macOS. Requires Rex, the [Infisical CLI](https://infisical.com/docs/cli/reference), Python 3.9+ with curses and Bash. No Python packages to install. Build the optional Go browser with Go 1.26 or newer.
 
 ```text
- // INFISICAL  PAM                                          sandbox / Demo
+ ∞ Infisical  PAM                                           sandbox / Demo
  ← [Accounts]  Sessions  Requests  Favorites →
 
- Search  postgres                                                     2 / 5
-
- ACCOUNT                       TYPE        ACCESS       │ ACCOUNT DETAILS
- ★ staging/reports             postgres    Direct       │ staging/reports
-   production/analytics        postgres    Approval     │ postgres · Reporting
-                                                       │
-                                                       │ Access   Direct
-                                                       │ Checks   MFA
+ Search  postgres▏  2 / 5
+ Matched type · postgres
+ ACCOUNT                   TYPE             ACCESS       │ DETAILS
+ › ★ staging/reports       ▤ PostgreSQL     Direct       │ staging/reports
+   production/analytics    ▤ PostgreSQL     Approval     │ ▤ PostgreSQL  Reporting
+                                                         │
+                                                         │ Access   Direct
+                                                         │ Checks   MFA
 
  Enter   Connect
  Tab Mode  ? Help  Esc Back  ^F Star  ^N New  ^T Type  ^G Folder  ^R Refresh
@@ -81,12 +81,14 @@ For the default setup, press **⌘⇧K**, release it, then press one letter. Wit
 
 ### Go browser
 
-Open the floating browser or Browse accounts. Use **←** and **→** to switch between Accounts, Sessions, Requests and Favorites. Search while the catalog loads. Browse accounts focuses its existing live tab. The popup refocuses the layer in the current window and restores the previous account selection, search, filters and mode after reopening. Use **Ctrl+R** for a clean view.
+Open the floating browser or Browse accounts. Use **←** and **→** to switch between Accounts, Sessions, Requests and Favorites. Each view remembers its own search, filters, selection and mode while the browser stays open. Browse accounts focuses its existing live tab. The popup refocuses the layer in the current window and restores the last account view after reopening.
+
+Start typing while the catalog loads. Search checks the account path, type, access status, template and description. The line below Search explains matches outside the selected account’s path. Requests counts only pending accounts and Favorites counts only starred accounts.
 
 - Click a view or a row. The scroll wheel moves the selection. Inspect the details, then click **[Open]** to connect or **[Focus]** to switch to an existing pane. Selecting a row alone never launches a connection.
 - Click **Tab Mode** to change how an account opens. The other visible footer shortcuts are clickable too. **[x]** closes the browser or dismisses help.
 - **Ctrl+T** cycles resource types. **Ctrl+G** cycles folders in account views. Combine both with search. Esc clears the query, then filters.
-- **?** shows shortcuts. Set `INFISICAL_REX_REDUCED_MOTION=1` in the Rex host environment to turn off loading animation.
+- **?** shows shortcuts. Set `INFISICAL_REX_REDUCED_MOTION=1` in the Rex host environment for a static Infisical mark and no spinner or view transitions.
 - **Ctrl+R** fetches a fresh snapshot and clears filters. A live process alone does not establish an active grant.
 
 ### Sessions and approvals
