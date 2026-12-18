@@ -4,9 +4,13 @@ Open an issue to describe the workflow, the Rex server and client versions, the 
 
 ## Local development
 
-Clone the repository, create a branch, and run the checks below from the repository root. Python 3.9 or newer, Bash, ShellCheck and Rex are sufficient for the tests. The tests require no Infisical login.
+Clone the repository, create a branch, and run the checks below from the repository root. Python 3.9 or newer, Bash, ShellCheck and Rex cover the original integration tests. Go 1.26+ is required to build and test Bubble Tea. The tests require no Infisical login. Only the Go run exercises mouse events in the floating browser.
 
 ```sh
+go test ./...
+go vet ./...
+go build -trimpath -o bin/infisical-rex ./cmd/infisical-rex
+TEST_GO_BROWSER=1 python3 -m unittest discover -s tests -v
 python3 -m unittest discover -s tests -v
 shellcheck pam.sh environment.sh
 rex config check ./infisical.lua
@@ -19,7 +23,8 @@ The integration suite starts an isolated Rex server using a temporary socket and
 
 - `infisical.lua` registers actions, creates tab layouts and binds the one-shot mode.
 - `quick.lua` handles native picker requests and floating overlays.
-- `browser.py` renders the terminal interface. `accounts.py` reads the catalog, `favorites.py` stores local stars and `rex_tabs.py` reads Rex pane metadata.
+- `cmd/infisical-rex` contains the Bubble Tea browser and offline demo. Run `bin/infisical-rex --demo` after building.
+- `browser.py` dispatches to Go, serves the private JSON bridge and provides the curses fallback. `accounts.py` reads the catalog, `favorites.py` stores local stars and `rex_tabs.py` reads Rex pane metadata.
 - `db_client.py` resolves the adjacent proxy and starts a supported database client.
 - `pam.sh` and `environment.sh` hand off to the CLI after the user reviews the scope.
 

@@ -9,6 +9,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go mod verify
+      - run: go test ./...
+      - run: go vet ./...
+      - run: go build -trimpath -o bin/infisical-rex ./cmd/infisical-rex
       - run: python3 -m compileall -q .
       - run: python3 -m unittest discover -s tests -p 'test_accounts.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_tabs.py' -v
