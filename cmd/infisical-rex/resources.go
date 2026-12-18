@@ -1,27 +1,32 @@
 package main
 
-// Use text symbols and explicit names so the table works without a patched font.
-var resources = map[string]string{
-	"ssh":        "❯ SSH",
-	"postgres":   "▤ PostgreSQL",
-	"mysql":      "≋ MySQL",
-	"mongodb":    "◒ MongoDB",
-	"mssql":      "▦ SQL Server",
-	"clickhouse": "▥ ClickHouse",
-	"redis":      "◆ Redis",
-	"kubernetes": "⎈ Kubernetes",
-	"windows-ad": "⊞ Windows AD",
-	"aws":        "☁ AWS",
-	"aws-iam":    "☁ AWS IAM",
-	"azure":      "▲ Azure",
-	"gcp":        "◉ GCP",
-	"PAM proxy":  "⇄ PAM proxy",
-	"PAM access": "❯ PAM access",
+// Keep the accessible text, fallback glyph and embedded asset together.
+// Only this fixed list can select a file from the binary.
+type resourceInfo struct {
+	name, glyph, asset string
+}
+
+var resources = map[string]resourceInfo{
+	"ssh":        {"SSH", "❯", "ssh"},
+	"postgres":   {"PostgreSQL", "▤", "postgresql"},
+	"mysql":      {"MySQL", "≋", "mysql"},
+	"mongodb":    {"MongoDB", "◒", "mongodb"},
+	"mssql":      {"SQL Server", "▦", "microsoftsqlserver"},
+	"clickhouse": {"ClickHouse", "▥", "clickhouse"},
+	"redis":      {"Redis", "◆", "redis"},
+	"kubernetes": {"Kubernetes", "⎈", "kubernetes"},
+	"windows-ad": {"Windows AD", "⊞", "windows11"},
+	"aws":        {"AWS", "☁", "amazonwebservices"},
+	"aws-iam":    {"AWS IAM", "☁", "amazonwebservices"},
+	"azure":      {"Azure", "▲", "azure"},
+	"gcp":        {"GCP", "◉", "googlecloud"},
+	"PAM proxy":  {"PAM proxy", "⇄", ""},
+	"PAM access": {"PAM access", "❯", ""},
 }
 
 func resourceLabel(kind string) string {
-	if label, ok := resources[kind]; ok {
-		return label
+	if r, ok := resources[kind]; ok {
+		return r.glyph + " " + r.name
 	}
 	return "◇ " + printable(kind)
 }

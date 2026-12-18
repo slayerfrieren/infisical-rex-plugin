@@ -186,7 +186,7 @@ func (m *model) formClick(x, y int) tea.Cmd {
 	return nil
 }
 
-func (m *model) formView(width int) []string {
+func (m *model) formView(width int, icons *iconList) []string {
 	f := m.form
 	r := f.account
 	heading := "REVIEW ACCESS"
@@ -242,7 +242,8 @@ func (m *model) formView(width int) []string {
 	}
 	lines[3] = text.Render("Profile    " + printable(f.launch.Profile))
 	if m.height >= 17 {
-		lines = append(lines, "", m.divider(width), resource.Render(resourceLabel(r.Type)+"  "+printable(r.Template)))
+		label := icons.label(r.Type, leftMargin, len(lines)+2)
+		lines = append(lines, "", m.divider(width), resource.Render(label+"  "+printable(r.Template)))
 		if r.Expiry != "" {
 			lines = append(lines, "Grant expires  "+localStamp(r.Expiry))
 		}

@@ -53,13 +53,13 @@ func (m *model) capacity() int {
 	return max(1, m.height-11)
 }
 
-func (m *model) details() []string {
+func (m *model) details(label string) []string {
 	r := m.selected()
 	if r.ID == "" {
 		return nil
 	}
 	name := heading.Render(printable(r.Path))
-	kind := resource.Render(resourceLabel(r.Type))
+	kind := resource.Render(label)
 	state := statusStyle(r.Status).Render(printable(r.Status))
 	field := func(label, value string) string {
 		return text.Render(cell(label, 9)) + value
@@ -102,16 +102,22 @@ func (m *model) details() []string {
 	return append(detail, "", info)
 }
 
-func (m *model) table(width int) []string {
+func (m *model) table(width int, icons *iconList) []string {
 	if m.loading() {
 		return m.loadingPanel(width)
 	}
 	left := m.listWidth()
 	// Reserve real cells for both gutters, even when a value is truncated.
-	const accessWidth = 12
+	accessWidth := len("Unavailable")
+	if m.page == sessions {
+		accessWidth = len("STATE / LEFT")
+	}
 	kindWidth := 0
 	if left >= 45 {
 		kindWidth = min(17, left-31)
+		if icons != nil {
+			kindWidth = max(15, kindWidth)
+		}
 	}
 	nameWidth := left - kindWidth - accessWidth
 	columns := func(name, kind, access string) (string, string, string) {
@@ -143,9 +149,14 @@ func (m *model) table(width int) []string {
 			if i == m.cursor {
 				prefix = "› "
 			}
-			kind, status := resourceLabel(r.Type), r.Status
+			kind, status := "", r.Status
+			if kindWidth > 0 {
+				kind = icons.label(r.Type, leftMargin+nameWidth, firstRow+i-start)
+			}
 			if r.Remote {
-				kind = "PAM " + r.Type
+				if icons == nil || resourceLogos()[resources[r.Type].asset] == nil {
+					kind = "PAM " + r.Type
+				}
 				status = remaining(r.Expiry, m.now)
 			}
 			name, kind, access := columns(prefix+name, kind, status)
@@ -181,8 +192,13 @@ func (m *model) table(width int) []string {
 		}
 		lines = append(lines, line)
 	}
-	details := m.details()
+	r := m.selected()
 	if !m.wide() {
+		label := resourceLabel(r.Type)
+		if r.ID != "" && !r.Remote {
+			label = icons.label(r.Type, leftMargin, firstRow+count)
+		}
+		details := m.details(label)
 		for i := 0; i < 2; i++ {
 			s := ""
 			if i < len(details) {
@@ -193,8 +209,19 @@ func (m *model) table(width int) []string {
 		return lines
 	}
 	side := []string{emphasis.Render("DETAILS")}
-	for _, s := range details {
-		side = append(side, strings.Split(ansi.Wrap(s, width-left-3, ""), "\n")...)
+	label := resourceLabel(r.Type)
+	large := r.ID != "" && icons.place(r.Type, leftMargin+left+3, firstRow, 2)
+	if large {
+		label = resources[r.Type].name
+	}
+	for _, s := range m.details(label) {
+		inset := ""
+		if large && len(side) <= 2 {
+			inset = "     "
+		}
+		for _, line := range strings.Split(ansi.Wrap(s, width-left-3-len(inset), ""), "\n") {
+			side = append(side, inset+line)
+		}
 	}
 	for i := range lines {
 		lines[i] += rule.Render(" │ ")
@@ -240,6 +267,10 @@ func (m *model) action() string {
 
 func (m *model) View() tea.View {
 	width := max(1, m.width-2*leftMargin)
+	var icons *iconList
+	if m.graphics && !m.tooSmall() {
+		icons = new(iconList)
+	}
 	header := highlight.Render("∞ Infisical") + "  " + text.Render("PAM")
 	if m.demo {
 		header += warning.Render("  DEMO")
@@ -249,7 +280,7 @@ func (m *model) View() tea.View {
 	nav, _ := m.navigation(-1)
 	lines := []string{header + strings.Repeat(" ", pad) + emphasis.Render(caption) + text.Render("  [x]"), nav}
 	if m.form != nil {
-		lines = m.formView(width)
+		lines = m.formView(width, icons)
 	} else if m.help {
 		lines = append(lines, "", accent.Render("Keyboard shortcuts"),
 			"← →       Switch views in the full browser",
@@ -276,7 +307,7 @@ func (m *model) View() tea.View {
 		}
 		lines = append(lines, m.divider(width),
 			accent.Render(label+"  ")+tail+"▏  "+text.Render(count)+emphasis.Render(filters), m.matchHint())
-		lines = append(lines, m.table(width)...)
+		lines = append(lines, m.table(width, icons)...)
 		hints, _ := m.footer(-1)
 		summary := ""
 		if m.page == sessions && !m.overlay && !m.loading() {
@@ -305,7 +336,10 @@ func (m *model) View() tea.View {
 		lines[i] = ansi.Truncate(strings.Repeat(" ", leftMargin)+line, max(0, m.width), "…")
 	}
 	view := tea.NewView(strings.Join(lines, "\n"))
-	if m.showLogo() && m.mark.ready() && !m.help && m.form == nil {
+	if icons != nil {
+		view.Images = *icons
+	}
+	if m.showLogo() && m.nativeMark() && !m.help && m.form == nil {
 		view.Images = []tea.Image{{
 			Image: m.mark.render(m.frame, m.motion),
 			X:     leftMargin + (width-logoWidth)/2, Y: firstRow - 1 + m.logoStart(),

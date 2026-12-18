@@ -27,6 +27,7 @@ var titles = []string{"Accounts", "Sessions", "Requests", "Favorites", "Quick co
 var basicModes = []string{"Connect", "Proxy + Shell", "Proxy"}
 
 type model struct {
+	graphics                                   bool
 	mark                                       halftone
 	sweep                                      float64
 	sweepID, frame                             int
@@ -94,14 +95,10 @@ func (m *model) load() tea.Cmd {
 }
 
 func (m *model) Init() tea.Cmd {
-	var graphics tea.Cmd
-	if !m.overlay {
-		graphics = tea.RequestImageSupport
-	}
 	if m.popup {
-		return tea.Batch(m.start(request{Op: "catalog", Restore: true}), tick(), graphics)
+		return tea.Batch(m.start(request{Op: "catalog", Restore: true}), tick(), tea.RequestImageSupport)
 	}
-	return tea.Batch(m.load(), tick(), graphics)
+	return tea.Batch(m.load(), tick(), tea.RequestImageSupport)
 }
 
 func (m *model) done(r result) tea.Cmd {
@@ -459,7 +456,7 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.ImageSupportMsg:
-		m.mark.graphics = msg.Protocol == tea.ImageProtocolKitty
+		m.graphics = msg.Protocol == tea.ImageProtocolKitty
 	case uv.UnknownOscEvent:
 		m.mark.palette(string(msg))
 	case sweepTick:

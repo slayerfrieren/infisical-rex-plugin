@@ -102,7 +102,7 @@ func TestResourceSpacing(t *testing.T) {
 		for _, kind := range []string{"clickhouse", "kubernetes", "windows-ad", "postgres"} {
 			m.data.Rows[0].Type = kind
 			m.data.Rows[0].Status = "Unavailable"
-			line := ansi.Strip(m.table(width - 2*leftMargin)[1])
+			line := ansi.Strip(m.table(width-2*leftMargin, nil)[1])
 			if !strings.Contains(line, resourceLabel(kind)+"  ") || !strings.Contains(line, "  Unavailable") {
 				t.Fatalf("%d: %s", width, line)
 			}
@@ -216,8 +216,10 @@ func TestHalftoneLoading(t *testing.T) {
 	}
 	m.height = 24
 	m.done(result{request{Op: "catalog"}, sample()})
-	if len(m.View().Images) != 0 {
-		t.Fatal("image survived catalog load")
+	for _, placement := range m.View().Images {
+		if placement.Height > 2 {
+			t.Fatal("loading mark survived catalog load")
+		}
 	}
 }
 
@@ -227,17 +229,17 @@ func TestValidationFocus(t *testing.T) {
 	m.form.duration = "2h"
 	m.form.field = 2
 	m.formKey("enter", "")
-	if m.form.field != 0 || !strings.Contains(m.formView(80)[6], "Maximum duration") {
+	if m.form.field != 0 || !strings.Contains(m.formView(80, nil)[6], "Maximum duration") {
 		t.Fatal("missing inline duration error")
 	}
 	m.formKey("15m", "")
 	m.formKey("confirm", "")
-	if m.form.field != 1 || !strings.Contains(m.formView(80)[9], "reason is required") {
+	if m.form.field != 1 || !strings.Contains(m.formView(80, nil)[9], "reason is required") {
 		t.Fatal("missing inline reason error")
 	}
 	m.formKey("", "ticket")
 	m.formKey("enter", "")
-	if !strings.Contains(m.formView(80)[10], "15m  ·  ticket") || m.busy != "" {
+	if !strings.Contains(m.formView(80, nil)[10], "15m  ·  ticket") || m.busy != "" {
 		t.Fatal("missing review")
 	}
 }

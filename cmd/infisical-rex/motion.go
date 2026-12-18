@@ -56,7 +56,7 @@ func (m *model) loadingPanel(width int) []string {
 		return lines
 	}
 	start := m.logoStart()
-	if !m.mark.ready() {
+	if !m.nativeMark() {
 		pad := strings.Repeat(" ", (width-logoWidth)/2)
 		for j, line := range logo {
 			lines[start+j] = pad + logoLine(line, j, m.frame, m.motion)
