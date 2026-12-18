@@ -34,12 +34,16 @@ func TestPopupMouseLaunch(t *testing.T) {
 	if !strings.Contains(m.action(), "Proxy + Shell") {
 		t.Fatal(m.action())
 	}
-	cmd := clickLabel(t, m, m.height-2, "Open")
+	if cmd := clickLabel(t, m, m.height-2, "Open"); cmd != nil || m.form == nil {
+		t.Fatal("missing review")
+	}
+	clickLabel(t, m, 5, "15m")
+	cmd := clickLabel(t, m, 11, "Request access")
 	if cmd == nil {
 		t.Fatal("missing launch")
 	}
 	r := cmd().(result)
-	if r.req.ID != "b" || r.req.Mode != "Proxy + Shell" {
+	if r.req.ID != "b" || r.req.Mode != "Proxy + Shell" || r.req.Duration != "15m" {
 		t.Fatal(r.req)
 	}
 	if m.click(tea.MouseClickMsg{X: 3, Y: m.height - 2, Button: tea.MouseLeft}) != nil {

@@ -1,5 +1,6 @@
 """Infisical account browser for Rex terminal blocks."""
 import curses as c
+import hashlib
 import http.client
 import json
 import os
@@ -63,10 +64,10 @@ def status(state):
     sys.stdout.flush()
 
 
-def new_tab(options):
+def new_tab(options, action="infisical_pam"):
     result = subprocess.run(
         ["rex", "--autostart=false", "do", "-b", os.environ["REX_BLOCK"],
-         "infisical_pam", "--args", "-", "--json"],
+         action, "--args", "-", "--json"],
         input=json.dumps(options), text=True, capture_output=True, timeout=12,
     )
     if result.returncode:
@@ -311,29 +312,78 @@ def browse(win, view, flags, session=None):
             notice = ""
 
 
+def browser_state(profile, caption, state=None):
+    scope = hashlib.sha256((profile + "\0" + caption).encode()).hexdigest()
+    options = {"scope": scope}
+    if state is not None:
+        options["state"] = json.dumps(state)
+    try:
+        value = new_tab(options, "infisical_browser_state").get("state")
+        return json.loads(value) if value else None
+    except (accounts.CatalogError, *ERRORS):
+        return None
+
+
+def current_account(request, profile, caption, rows):
+    if profile != request["profile"] or caption != request["caption"]:
+        raise accounts.CatalogError("Profile changed. Refresh before continuing.")
+    matched = [r for r in rows if r["id"] == request["id"] and r["path"] == request["path"]]
+    if len(matched) != 1 or matched[0]["blocked"]:
+        raise accounts.CatalogError("Account changed or unavailable. Refresh Accounts.")
+    return matched[0]
+
+
 def bridge(request):
     """Single operation over private stdin/stdout pipes. Never forward CLI output."""
     operation = request["op"]
-    if operation == "catalog":
+    if operation == "save":
+        browser_state(request["profile"], request["caption"], request["state"])
+        return {}
+    if operation in ("catalog", "reconnect"):
         profile, caption, rows = accounts.load([])
+        if operation == "reconnect":
+            rows = [current_account(request, profile, caption, rows)]
         for row in rows:
             row["star"] = favorites.marker(profile, row).is_file()
             row["modes"] = modes(row)
             row["database"] = row["type"] in DATABASES
-        return dict(profile=profile, caption=caption, rows=rows)
+        state = browser_state(profile, caption) if request.get("restore") else None
+        return dict(profile=profile, caption=caption, rows=rows, state=state)
     if operation == "panes":
         session = rex_tabs.rex("block", "inspect", os.environ["REX_BLOCK"], "--json")["session_id"]
-        return dict(session=session, caption="Current Rex session", rows=rex_tabs.listing(session))
+        rows = rex_tabs.listing(session)
+        result = dict(session=session, caption="Current Rex session", rows=rows)
+        if request.get("dashboard"):
+            try:
+                profile, caption, remote = accounts.load([], sessions=True)
+                result.update(profile=profile, caption=caption)
+                rows.extend(remote)
+            except (accounts.CatalogError, *ERRORS):
+                result["warning"] = "PAM session list unavailable · local panes only"
+        return result
     if operation == "focus":
         rex_tabs.focus(request["session"], request["id"])
         return {}
     if operation == "star":
         return dict(star=favorites.toggle(request["profile"], {"id": request["id"]}))
-    if operation == "open":
+    if operation in ("open", "lookup"):
         row = {"id": request["id"], "type": request["type"]} if request.get("id") else None
         if request["mode"] not in modes(row):
             raise accounts.CatalogError("Choose a supported connection mode.")
         options = launch_options(request["path"], request["mode"], request.get("profile"), row)
+        if operation == "lookup":
+            options["lookup"] = True
+        elif request.get("duration"):
+            account = current_account(request, *accounts.load([]))
+            if (account["type"] != request["type"] or account["status"] != request["status"]
+                    or account["checks"] != request.get("checks", "")
+                    or (account["maximum"] or 0) != request.get("maximum", 0)):
+                raise accounts.CatalogError("Access requirements changed. Refresh Accounts.")
+            if account["needsReason"] and not request.get("reason", "").strip():
+                raise accounts.CatalogError("An audit reason is required.")
+            options.update(reviewed=True, duration=request["duration"])
+            if request.get("reason"):
+                options["reason"] = request["reason"]
         if request.get("fresh"):
             options["fresh"] = True
         return dict(reused=bool(new_tab(options).get("reused")))

@@ -88,6 +88,9 @@ func (m *model) button() string {
 		return ""
 	}
 	if m.page == sessions {
+		if m.selected().Remote {
+			return "[Reconnect]"
+		}
 		return "[Focus]"
 	}
 	return "[Open]"
@@ -111,6 +114,10 @@ func (m *model) click(event tea.MouseClickMsg) tea.Cmd {
 		return nil
 	}
 	if y == 0 && x >= width-3 {
+		if m.form != nil {
+			m.form = nil
+			return nil
+		}
 		if m.help {
 			m.help = false
 			return nil
@@ -121,6 +128,9 @@ func (m *model) click(event tea.MouseClickMsg) tea.Cmd {
 	}
 	if m.busy != "" || m.help {
 		return nil
+	}
+	if m.form != nil {
+		return m.formClick(x, y)
 	}
 	switch y {
 	case 1:

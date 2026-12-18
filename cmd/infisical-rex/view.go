@@ -37,6 +37,9 @@ func (m *model) details() []string {
 		return nil
 	}
 	if m.page == sessions {
+		if r.Remote {
+			return []string{r.Path, "Time left   " + remaining(r.Expiry, m.now), r.Type, "Started  " + localStamp(r.Started), "Expires  " + localStamp(r.Expiry), "", "Session " + r.ID, "Reconnect requests fresh access."}
+		}
 		if !m.wide() {
 			return []string{r.Type + " · " + r.Path, r.Endpoint}
 		}
@@ -56,12 +59,12 @@ func (m *model) details() []string {
 		}
 		return []string{r.Type + " · " + r.Path, info}
 	}
-	detail := []string{r.Path, r.Type + "  " + r.Template, "", "Access   " + r.Status, "Checks   " + checks}
+	detail := []string{r.Path, icon(r.Type) + " " + r.Type + "  " + r.Template, "", "Access   " + r.Status, "Checks   " + checks}
 	if r.Maximum > 0 {
 		detail = append(detail, fmt.Sprintf("Limit    %d min", r.Maximum/60))
 	}
 	if r.Expiry != "" {
-		detail = append(detail, "Expires  "+r.Expiry)
+		detail = append(detail, "Grant    "+remaining(r.Expiry, m.now))
 	}
 	return append(detail, "", info)
 }
@@ -70,14 +73,12 @@ func (m *model) table(width int) []string {
 	if m.loading() {
 		lines := make([]string, max(0, m.height-8))
 		if m.motion && m.height >= 18 && !m.overlay {
-			// The orbit runs on the spinner clock only while discovery is pending.
-			art := []string{`      /+\      `, `    ./ | \.    `, "", `    '\ | /'    `, `      \+/      `}
+			art := crystal(m.frame)
 			start := (len(lines) - len(art)) / 2
-			pad := strings.Repeat(" ", max(0, (width-15)/2))
+			pad := strings.Repeat(" ", max(0, (width-25)/2))
 			for i, part := range art {
-				lines[start+i] = pad + violet.Render(part)
+				lines[start+i] = pad + part
 			}
-			lines[start+2] = pad + mint.Render("   <"+m.spinner.View()+">   ")
 		}
 		return lines
 	}
@@ -92,7 +93,7 @@ func (m *model) table(width int) []string {
 	}
 	title, state := "ACCOUNT", "ACCESS"
 	if m.page == sessions {
-		title, state = "PANE", "PROCESS"
+		title, state = "PANE / ACCOUNT", "STATE / LEFT"
 	}
 	lines := []string{muted.Render(render(title, "TYPE", state))}
 	count := m.capacity()
@@ -109,7 +110,15 @@ func (m *model) table(width int) []string {
 			if i == m.cursor {
 				prefix = "› "
 			}
-			line = render(prefix+name, r.Type, r.Status)
+			kind, status := r.Type, r.Status
+			if r.Remote {
+				kind = "PAM " + kind
+				status = remaining(r.Expiry, m.now)
+			}
+			if typ > 0 && m.page != sessions {
+				kind = icon(kind) + " " + kind
+			}
+			line = render(prefix+name, kind, status)
 			if i == m.cursor {
 				line = selected.Render(line)
 			} else if r.Blocked != "" {
@@ -164,7 +173,7 @@ func (m *model) table(width int) []string {
 
 func (m *model) action() string {
 	if m.busy != "" {
-		label := map[string]string{"catalog": "Loading accounts", "panes": "Checking Rex panes", "star": "Saving favorite", "open": "Opening tab", "focus": "Focusing pane"}[m.busy]
+		label := map[string]string{"catalog": "Loading accounts", "panes": "Checking Rex panes", "star": "Saving favorite", "open": "Opening tab", "focus": "Focusing pane", "lookup": "Checking open tabs", "reconnect": "Checking account access"}[m.busy]
 		if m.motion && (!m.loading() || m.height < 18 || m.overlay) {
 			label = m.spinner.View() + "  " + label
 		}
@@ -179,6 +188,9 @@ func (m *model) action() string {
 	if m.page == sessions {
 		if len(m.visible) == 0 {
 			return muted.Render("Ctrl+R Refresh")
+		}
+		if m.selected().Remote {
+			return mint.Render(m.button() + "  Enter   Review new access")
 		}
 		return mint.Render(m.button() + "  Enter   Focus pane")
 	}
@@ -202,7 +214,9 @@ func (m *model) View() tea.View {
 	pad := max(1, width-lipgloss.Width(header)-lipgloss.Width(caption)-5)
 	nav, _ := m.navigation(-1)
 	lines := []string{header + strings.Repeat(" ", pad) + violet.Render(caption) + muted.Render("  [x]"), nav}
-	if m.help {
+	if m.form != nil {
+		lines = m.formView(width)
+	} else if m.help {
 		lines = append(lines, "", mint.Render("Keyboard shortcuts"),
 			"← →       Switch views in the full browser",
 			"↑ ↓       Select a row     PgUp / PgDn  Page",
@@ -225,11 +239,21 @@ func (m *model) View() tea.View {
 		if filters != "" {
 			filters = "  ·  " + printable(filters)
 		}
-		lines = append(lines, muted.Render(strings.Repeat("─", width)),
+		lines = append(lines, m.divider(width),
 			mint.Render(label+"  ")+tail+"▏  "+muted.Render(fmt.Sprintf("%d / %d", len(m.visible), len(m.data.Rows)))+violet.Render(filters), "")
 		lines = append(lines, m.table(width)...)
 		hints, _ := m.footer(-1)
-		lines = append(lines, "", m.action(), muted.Render(hints))
+		summary := ""
+		if m.page == sessions && !m.overlay && !m.loading() {
+			summary = m.sessionSummary()
+		}
+		if m.page == requests && !m.loading() {
+			summary = "Pending approvals   ·   Auto-refresh 30s"
+		}
+		if m.data.Warning != "" {
+			summary = m.data.Warning
+		}
+		lines = append(lines, muted.Render(summary), m.action(), muted.Render(hints))
 	}
 	if m.tooSmall() {
 		lines = []string{"Enlarge pane · Esc to exit"}

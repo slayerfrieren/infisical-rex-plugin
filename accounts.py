@@ -42,6 +42,7 @@ def account(row):
     return {
         "id": row.get("id") or path,
         "pending": row.get("accessStatus") == "pending",
+        "needsReason": bool(row.get("requireReason")),
         "path": clean(path), "type": clean(row["accountType"]), "blocked": blocked,
         "status": "Unavailable" if blocked else status, "checks": ", ".join(checks),
         "description": clean(row.get("description")), "template": clean(row.get("templateName")),
@@ -66,7 +67,33 @@ def pages(get):
     return sorted(rows.values(), key=lambda a: a["path"].casefold())
 
 
-def load(flags):
+def session_pages(get, user_id):
+    """Keep only the signed-in user's active sessions and a small display allowlist."""
+    if not user_id or not isinstance(user_id, str):
+        raise CatalogError("User session unavailable.")
+    rows, seen, offset = {}, set(), 0
+    while True:
+        data = get(f"/api/v1/pam/sessions?status=active&limit=100&offset={offset}")
+        before = len(seen)
+        for item in data["sessions"]:
+            sid = item["id"]
+            seen.add(sid)
+            if item.get("userId") != user_id or item.get("status") != "active":
+                continue
+            path = "/".join(filter(None, (item.get("folderName"), item.get("accountName"))))
+            rows[sid] = dict(id=sid, accountId=item.get("accountId") or "", remote=True,
+                             path=clean(path) or "Unknown account", type=clean(item.get("accountType")),
+                             status="Active", expiry=clean(item.get("expiresAt")),
+                             started=clean(item.get("startedAt")))
+        offset += len(data["sessions"])
+        if offset >= data["totalCount"]:
+            break
+        if before == len(seen):
+            raise CatalogError("Session list changed. Refresh to retry.")
+    return sorted(rows.values(), key=lambda r: r["expiry"] or "~")
+
+
+def load(flags, *, sessions=False):
     scope = [a for a in flags if a.startswith(("--profile=", "--org="))]
     info = cli("profile", "current", *scope)
     fields = dict(line.split(": ", 1) for line in info.splitlines() if ": " in line)
@@ -102,6 +129,7 @@ def load(flags):
         return json.load(response)
 
     try:
-        return profile, caption, pages(get)
+        rows = session_pages(get, claims.get("userId")) if sessions else pages(get)
+        return profile, caption, rows
     finally:
         connection.close()

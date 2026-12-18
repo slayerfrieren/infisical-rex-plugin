@@ -46,7 +46,7 @@ class PamTests(unittest.TestCase):
             f'export PATH={shlex.quote(str(root))}\n' + (ROOT / "environment.sh").read_text()
         )
         stub = root / "infisical"
-        stub.write_text('#!/bin/bash\nprintf "arg=<%s>\\n" "$@"\necho STUB_DONE\nif [[ $1 == run ]]; then /bin/sleep 5; fi\n')
+        stub.write_text('#!/bin/bash\nprintf "arg=<%s>\\n" "$@"\necho STUB_DONE\nif [[ $1 == run || "$*" == *"--reason=hold"* ]]; then /bin/sleep 5; fi\n')
         stub.chmod(0o700)
         config = root / "init.lua"
         config.write_text(f'''
@@ -153,6 +153,11 @@ pam.favorite("db", "Demo DB", {{
         self.answer("Audit reason", "--help")
         self.check_args("demo/$(echo literal)", "--duration=15m", "--proxy", "--reason=--help")
 
+    def review(self):
+        if os.environ.get("TEST_GO_BROWSER") == "1":
+            self.answer("Audit reason (required)", "hold")
+            self.answer("Enter Submit", "")
+
     def test_browser(self):
         tab = self.launch("infisical_pam_accounts")
         screen = self.screen("demo/bastion")
@@ -162,6 +167,7 @@ pam.favorite("db", "Demo DB", {{
         self.rex("send-key", *self.tab, "tab")
         self.screen("Proxy + Shell")
         self.rex("send-key", *self.tab, "enter")
+        self.review()
         self.screen("Opened demo/db")
         self.assertIn("PAM · demo/db", self.rex("window", "ls", "-s", tab["session_id"]))
 
@@ -194,10 +200,12 @@ pam.favorite("db", "Demo DB", {{
             self.rex("send-key", *self.tab, "tab")
             self.screen(mode)
         self.rex("send-key", *self.tab, "enter")
+        self.review()
         self.screen("Opened demo/db")
         self.rex("send-key", *self.tab, "enter")
         self.screen("Focused demo/db")
         self.rex("send-key", *self.tab, "ctrl+n")
+        self.review()
         self.screen("Opened demo/db")
         self.assertEqual(self.rex("block", "ls", "-s", browser["session_id"]).count("psql"), 2)
 
@@ -323,6 +331,13 @@ pam.favorite("db", "Demo DB", {{
         self.assertEqual(self.rex("window", "ls", "-s", session).count("PAM · demo/db"), 0)
         y = next(i for i, line in enumerate(screen.splitlines(), 1) if "[Open]" in line)
         click(4, y)
+        self.assertIn("30m", self.screen("Audit reason (required)"))
+        click(16, 12)
+        self.screen("An audit reason is required")
+        click(4, 6)
+        self.rex("send", "-s", session, "--", "ticket $(echo literal)")
+        self.screen("ticket $(echo literal)")
+        click(16, 12)
         for _ in range(60):
             view = json.loads(self.rex("session", "inspect", session, "--json"))
             if len(view["windows"]) == 2 and len(view["windows"][0]["layers"]) == 1:
@@ -333,7 +348,37 @@ pam.favorite("db", "Demo DB", {{
         active = next(w for w in view["windows"] if w["window_id"] == view["active_window_id"])
         self.assertEqual(active["label"], "PAM · demo/db")
         self.tab = ["-s", session, "-b", active["focused_block_id"]]
-        self.assertIn("demo/db", self.screen("Duration"))
+        self.check_args("demo/db", "--duration=15m", "--profile=sandbox", "--reason=ticket $(echo literal)")
+
+    @unittest.skipUnless(os.environ.get("TEST_GO_BROWSER") == "1", "Go popup")
+    def test_restore_and_cancel_review(self):
+        original = self.popup()
+        session = original["session_id"]
+        self.answer("demo/bastion", "postgres")
+        self.screen("Audit reason")
+        self.rex("send", *self.tab, "--", "discard this reason")
+        self.screen("discard this reason")
+        self.rex("send-key", *self.tab, "escape")
+        self.screen("1 / 3")
+        self.rex("send-key", *self.tab, "ctrl+c")
+        for _ in range(60):
+            view = json.loads(self.rex("session", "inspect", session, "--json"))
+            if len(view["windows"][0]["layers"]) == 1:
+                break
+            time.sleep(0.05)
+        self.assertEqual(len(view["windows"]), 1)
+        self.launch("-s", session, "-b", original["block_id"], "infisical_pam_popup")
+        self.assertIn("postgres", self.screen("1 / 3"))
+        self.answer("demo/db", "")
+        self.assertNotIn("discard this reason", self.screen("Audit reason"))
+
+    def test_reuse_browser_tab(self):
+        first = self.launch("infisical_pam_accounts")
+        self.screen("demo/db")
+        self.launch(*self.tab, "infisical_pam", "path=demo/other")
+        again = self.launch(*self.tab, "infisical_pam_accounts")
+        self.assertTrue(again["reused"])
+        self.assertEqual(first["block_id"], again["block_id"])
 
     def test_quick_connect(self):
         original = self.launch("infisical_pam", "path=demo/bastion")

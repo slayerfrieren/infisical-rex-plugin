@@ -42,7 +42,7 @@ cd ~/infisical-rex-plugin
 go build -trimpath -o bin/infisical-rex ./cmd/infisical-rex
 ```
 
-Rebuild after updating the checkout. New browser panes use this binary when present. Move it out of `bin/` to return to curses. Python still handles the catalog, the one-shot picker and connection helpers.
+Rebuild after updating the checkout and run `rex config check && rex config reload` to refresh the Lua actions. New browser panes use this binary when present. Move it out of `bin/` to return to curses. Python still handles the catalog, the one-shot picker and connection helpers.
 
 If necessary, sign in with `infisical login`. Confirm your profile and organization. PAM starts in your home directory, so a profile binding in another directory will not follow you.
 
@@ -81,13 +81,19 @@ For the default setup, press **⌘⇧K**, release it, then press one letter. Wit
 
 ### Go browser
 
-Open the floating browser or Browse accounts. Use **←** and **→** to switch between Accounts, Sessions, Requests and Favorites. Search while the catalog loads. Sessions shows local PAM panes in the current Rex session. Enter focuses the selected pane. Requests is read-only.
+Open the floating browser or Browse accounts. Use **←** and **→** to switch between Accounts, Sessions, Requests and Favorites. Search while the catalog loads. Browse accounts focuses its existing live tab. The popup refocuses the layer in the current window and restores the previous account selection, search, filters and mode after reopening. Use **Ctrl+R** for a clean view.
 
 - Click a view or a row. The scroll wheel moves the selection. Inspect the details, then click **[Open]** to connect or **[Focus]** to switch to an existing pane. Selecting a row alone never launches a connection.
 - Click **Tab Mode** to change how an account opens. The other visible footer shortcuts are clickable too. **[x]** closes the browser or dismisses help.
 - **Ctrl+T** cycles resource types. **Ctrl+G** cycles folders in account views. Combine both with search. Esc clears the query, then filters.
 - **?** shows shortcuts. Set `INFISICAL_REX_REDUCED_MOTION=1` in the Rex host environment to turn off loading animation.
 - **Ctrl+R** fetches a fresh snapshot and clears filters. A live process alone does not establish an active grant.
+
+### Sessions and approvals
+
+**Sessions** combines two sources. Choose **Focus** on a local Rex pane to return to it. For an active Infisical session, the dashboard shows the remaining time from the server expiry. **Reconnect** checks the account and starts a fresh review. It leaves the original session alone. A database reconnect suggests Proxy + Shell. Only the signed-in user's active sessions visible to that user appear. If listing is unavailable, local panes still work.
+
+The Sessions and read-only Requests views refresh every 30 seconds while open. Requests shows accounts with pending approval. Use Accounts to check for a grant. Expiring account grants and session countdowns are separate. Switch tabs (**S**) is local only.
 
 ### Connecting
 
@@ -106,7 +112,9 @@ Try **B** and type part of a path, type, template or access status. For example,
 
 Quick Connect, Browse and Favorites remember the most recently opened tab for each profile, account and mode in this Rex session. Enter can return you to an unfinished prompt. Use **Ctrl+N** for a different duration or a second session. Manual paths always open a new tab. Reloading the Rex config clears this memory.
 
-For a new connection, review the account, choose a duration (default `1h`) and enter an audit reason if needed. Enter at the reason prompt invokes `infisical pam access`. Ctrl+C cancels before submission. Infisical enforces its policies and handles authentication.
+In the Go browser, choose an account and press Enter to reuse a matching connection or open **Review access**. The default duration is one hour or the account limit if shorter. Click a preset, or choose Edit for a custom duration such as `1h15m`. Use Tab or Shift+Tab to move between duration, audit reason and confirmation. In the reason field, Enter moves to confirmation. Press Enter again to submit, or click Connect or Request access. Esc cancels the review.
+
+The browser checks the selected account and policy again before launch. Infisical handles authentication, approvals and MFA through the interactive CLI. Keep the connection tab open for any prompts. Quick Connect, manual paths and the curses fallback keep the original in-tab prompts.
 
 The **Connect**, **Start SSH proxy** and **Proxy + Shell** palette actions open a picker inside the connection tab. For a proxy, wait for the CLI's instructions and use your own client. The right-hand shell is independent. Closing it does not stop the proxy. Stop the proxy explicitly when finished.
 

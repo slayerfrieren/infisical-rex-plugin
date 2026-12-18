@@ -10,13 +10,13 @@ The plugin uses [custom Rex actions](https://www.superlogical.com/rex/docs/custo
 
 The full browser, standalone Favorites and Requests views, floating Quick Connect and tab switcher run in Bubble Tea when `bin/infisical-rex` is present. Lua continues to create blocks. The native picker and the one-shot in-tab picker keep their existing paths. With no binary, all terminal views use curses.
 
-The Go model issues one asynchronous operation at a time through `browser.py --bridge`. Each child exchanges one JSON request and response over pipes. Python keeps the existing catalog, hashed favorites, pane lookup and launch code. The model receives display data and routing fields. The bridge never returns the CLI token. The full Sessions view uses the Rex block ID to resolve its session even when the server omits `REX_SESSION`.
+The Go model issues foreground actions and periodic session or request refreshes through `browser.py --bridge`. Each child exchanges one JSON request and response over pipes. Python keeps the existing catalog, hashed favorites, pane lookup and launch code. The model receives display data and routing fields. The bridge never returns the CLI token. The full Sessions view uses the Rex block ID to resolve its session even when the server omits `REX_SESSION`.
 
 The browser accepts search input during discovery and ignores launch keys while an operation is pending. Animation stops when the operation completes. Narrow terminals show compact details below the list. A pane at least 80 columns by 18 rows shows the side panel.
 
 ## Floating browser
 
-The optional `infisical_pam_popup` action creates a focused layer in the window that owns the triggering block. The Go browser opens on Accounts and retains all four views. Enter or a mouse action dismisses the popup only after a successful open or focus. The regular browser tab stays open after the same operation. Without a current pane the action falls back to Browse accounts.
+The optional `infisical_pam_popup` action creates a focused layer in the window that owns the triggering block. A second invocation returns to the tracked popup in that window. On close, the Go browser can save navigation from Accounts, Requests or Favorites in Rex Lua memory. It uses the Rex session and a hash of the profile and organization caption. Typing during discovery takes precedence over the previous search. The cache holds up to 32 scopes and resets on config reload. Enter or a mouse action dismisses the popup only after a successful open or focus. The regular browser tab stays open after the same operation. Without a current pane the action falls back to Browse accounts.
 
 Bubble Tea enables mouse tracking only while the Go browser is running. Mouse actions use the same selection, filtering and launch checks as keyboard input. The curses fallback accepts keyboard input. Tests send terminal mouse reports into a private Rex session and check the focused block without targeting input at a specific pane.
 
@@ -37,6 +37,12 @@ Rex checks for a live process in each associated pane before focusing the access
 ## Database handoff
 
 Both panes start in a single horizontal layout, including when Rex creates a new session. The client helper finds the proxy alongside its own block, then follows that exact block ID even if focus moves. It starts the selected client only after finding one loopback listener owned by the Infisical child and rechecking the PID. The helper uses Rex terminal port metadata when available and falls back to a PID-scoped macOS `lsof` query if the call fails. A listener by itself does not confirm a grant or database readiness.
+
+## Review and session dashboard
+
+The Go browser first requests a lookup-only action, which cannot create a connection. If no matching pane exists, a review form collects duration and reason. Ctrl+N goes directly to review. The bridge rechecks account identity, profile, access flags and duration cap against the latest catalog before handing approved inputs to the launcher. Approval and MFA remain with the CLI.
+
+The full Sessions view lists local blocks and polls the active sessions API. It filters the API response by user ID before returning display fields to Go. Sessions are keyed by ID. Two sessions on the same account stay distinct. CLI process names cannot establish a remote session ID, so the dashboard shows the two sources separately. Reconnect resolves a remote account by ID and path, checks scope and starts a new review. Refresh results from an earlier view are ignored.
 
 ## Switcher
 

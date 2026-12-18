@@ -26,6 +26,12 @@ var titles = []string{"Accounts", "Sessions", "Requests", "Favorites", "Quick co
 var basicModes = []string{"Connect", "Proxy + Shell", "Proxy"}
 
 type model struct {
+	sweep, sweepID                             int
+	frame                                      int
+	form                                       *wizard
+	now, nextRefresh                           time.Time
+	generation                                 int
+	refreshing                                 bool
 	service                                    backend
 	page                                       page
 	popup, overlay, demo, manual, help, motion bool
@@ -38,7 +44,7 @@ type model struct {
 
 func newModel(p page, service backend, demo bool) *model {
 	m := &model{page: p, overlay: p == quick || p == sessions, service: service, demo: demo,
-		width: 80, height: 24, motion: os.Getenv("INFISICAL_REX_REDUCED_MOTION") != "1",
+		now: time.Now(), width: 80, height: 24, motion: os.Getenv("INFISICAL_REX_REDUCED_MOTION") != "1",
 		spinner: spinner.New(spinner.WithSpinner(spinner.Spinner{
 			Frames: []string{"[=    ]", "[==   ]", "[ === ]", "[   ==]", "[    =]", "[   ==]", "[ === ]", "[==   ]"},
 			FPS:    time.Second / 9,
@@ -49,6 +55,7 @@ func newModel(p page, service backend, demo bool) *model {
 func status(state string) string { return "\033]7501;state=" + state + ":app=infisical\033\\" }
 
 func (m *model) start(req request) tea.Cmd {
+	m.generation++
 	m.busy = req.Op
 	service := m.service
 	cmds := []tea.Cmd{func() tea.Msg { return result{req, service(req)} }}
@@ -70,16 +77,25 @@ func (m *model) load() tea.Cmd {
 	if m.page == sessions {
 		op = "panes"
 	}
-	return m.start(request{Op: op})
+	return m.start(request{Op: op, Dashboard: m.page == sessions && !m.overlay})
 }
 
-func (m *model) Init() tea.Cmd { return m.load() }
+func (m *model) Init() tea.Cmd {
+	if m.popup {
+		return tea.Batch(m.start(request{Op: "catalog", Restore: true}), tick())
+	}
+	return tea.Batch(m.load(), tick())
+}
 
 func (m *model) done(r result) tea.Cmd {
 	m.busy = ""
 	m.notice = r.data.Error
 	if r.req.Op == "catalog" || r.req.Op == "panes" {
 		m.data = r.data
+		m.nextRefresh = time.Now().Add(30 * time.Second)
+		if r.req.Restore {
+			m.restore(r.data.State)
+		}
 	}
 	if m.notice == "" {
 		switch r.req.Op {
@@ -89,7 +105,22 @@ func (m *model) done(r result) tea.Cmd {
 					m.data.Rows[i].Star = r.data.Star
 				}
 			}
-		case "open", "focus":
+		case "reconnect":
+			if len(r.data.Rows) != 1 || r.data.Rows[0].Blocked != "" {
+				m.notice = "Account unavailable. Refresh Sessions."
+				break
+			}
+			account := r.data.Rows[0]
+			mode := "Connect"
+			if account.Database {
+				mode = "Proxy + Shell"
+			}
+			m.review(account, request{ID: account.ID, Profile: r.data.Profile, Caption: r.data.Caption, Path: account.Path, Type: account.Type, Mode: mode, Fresh: true})
+		case "lookup", "open", "focus":
+			if r.req.Op == "lookup" && !r.data.Reused {
+				m.review(m.selected(), r.req)
+				break
+			}
 			if m.overlay || m.popup {
 				return tea.Quit
 			}
@@ -148,15 +179,16 @@ func (m *model) changePage(target page) tea.Cmd {
 	if m.overlay || m.manual || m.page == target {
 		return nil
 	}
+	m.generation++
 	previous := m.page
 	m.page = target
 	m.clear()
 	m.notice = ""
 	if previous == sessions || target == sessions || m.data.Profile == "" {
-		return m.load()
+		return m.transition(m.load())
 	}
 	m.filter()
-	return nil
+	return m.transition(nil)
 }
 
 // Cycle distinct values in catalog order, including the unfiltered view.
@@ -209,6 +241,13 @@ func (m *model) activate(fresh bool) tea.Cmd {
 		if fresh {
 			return nil
 		}
+		if r.Remote {
+			if r.AccountID == "" {
+				m.notice = "No linked account"
+				return nil
+			}
+			return m.start(request{Op: "reconnect", ID: r.AccountID, Profile: m.data.Profile, Caption: m.data.Caption, Path: r.Path})
+		}
 		return m.start(request{Op: "focus", Session: m.data.Session, ID: r.ID, Path: r.Path})
 	}
 	if m.manual {
@@ -220,7 +259,16 @@ func (m *model) activate(fresh bool) tea.Cmd {
 		}
 	}
 	choices, i := m.modes()
-	return m.start(request{Op: "open", ID: r.ID, Type: r.Type, Profile: m.data.Profile, Path: r.Path, Mode: choices[i], Fresh: fresh})
+	req := request{Op: "open", ID: r.ID, Type: r.Type, Profile: m.data.Profile, Caption: m.data.Caption, Path: r.Path, Mode: choices[i], Fresh: fresh}
+	if m.page == quick || m.manual {
+		return m.start(req)
+	}
+	if fresh || m.demo {
+		m.review(r, req)
+		return nil
+	}
+	req.Op = "lookup"
+	return m.start(req)
 }
 
 func (m *model) clear() {
@@ -256,6 +304,9 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 	}
 	if m.tooSmall() {
 		return nil
+	}
+	if m.form != nil {
+		return m.formKey(key, text)
 	}
 	if m.help {
 		if key == "esc" || key == "?" {
@@ -377,13 +428,26 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case sweepTick:
+		if int(msg) == m.sweepID && m.sweep > 0 {
+			m.sweep++
+			if m.sweep == 7 {
+				m.sweep = 0
+				return m, nil
+			}
+			return m, sweepAfter(m.sweepID)
+		}
+	case clockTick:
+		return m, m.onTick(time.Time(msg))
+	case refreshed:
+		m.applyRefresh(msg)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.scrollToCursor()
 	case tea.MouseClickMsg:
 		return m, m.click(msg)
 	case tea.MouseWheelMsg:
-		if m.busy == "" && !m.help && !m.manual && !m.tooSmall() {
+		if m.form == nil && m.busy == "" && !m.help && !m.manual && !m.tooSmall() {
 			switch msg.Button {
 			case tea.MouseWheelUp:
 				return m, m.shortcut("up", "")
@@ -394,6 +458,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
 	case tea.PasteMsg:
+		if m.form != nil {
+			m.form.edit(msg.Content)
+			return m, nil
+		}
 		if !m.tooSmall() && (m.busy == "" || m.loading()) && !m.help {
 			m.notice = ""
 			m.input(msg.Content)
@@ -404,6 +472,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.motion && m.busy != "" {
 			var cmd tea.Cmd
 			m.spinner, cmd = m.spinner.Update(msg)
+			m.frame++
 			return m, cmd
 		}
 	}

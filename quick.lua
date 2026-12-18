@@ -5,6 +5,7 @@ local home = os.getenv("HOME")
 
 local labels = { ["--quick"] = "PAM quick connect", ["--tabs"] = "PAM switcher", ["--popup"] = "PAM browser" }
 
+local popups, windows = {}, {}
 local function overlay(ctx, view)
   view = view or "--quick"
   local tabs = view == "--tabs"
@@ -17,9 +18,15 @@ local function overlay(ctx, view)
   }
   if err then error(err, 0) end
   if not anchor.block.window_id then error("The original pane is detached", 0) end
-  -- A repeated shortcut in the popup should keep the current query and focus.
-  if view == "--popup" and anchor.block.label == labels[view] then
-    return { session_id = ctx.session_id, block_id = ctx.block_id }
+  -- Restore the exact live layer, even if the underlying pane regained focus.
+  local window = anchor.block.window_id
+  local previous = popups[window]
+  if view == "--popup" and previous and previous.session_id == ctx.session_id then
+    local old = rex.session.describe_block{session_id = ctx.session_id, block_id = previous.block_id}
+    if old and old.block and old.block.window_id == window then
+      local _, failed = rex.session.focus_block{session_id = ctx.session_id, block_id = previous.block_id}
+      if not failed then return previous end
+    end
   end
   local layer, failure = rex.session.new_layer{
     session_id = ctx.session_id, window_id = anchor.block.window_id,
@@ -34,7 +41,15 @@ local function overlay(ctx, view)
     },
   }
   if failure then error(failure, 0) end
-  return { session_id = ctx.session_id, layer_id = layer.layer_id, block_id = layer.block_ids[1] }
+  local result = { session_id = ctx.session_id, layer_id = layer.layer_id, block_id = layer.block_ids[1] }
+  if view == "--popup" then
+    if not previous then
+      table.insert(windows, window)
+      if #windows > 64 then popups[table.remove(windows, 1)] = nil end
+    end
+    popups[window] = result
+  end
+  return result
 end
 
 local function quick(ctx)

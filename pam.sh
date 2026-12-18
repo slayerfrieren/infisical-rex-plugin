@@ -40,8 +40,11 @@ if [[ $account == -* || $account =~ [[:cntrl:]] || ! $account =~ [^[:space:]/] ]
   exit 2
 fi
 
+reviewed=false
+if [[ ${1:-} == --reviewed ]]; then reviewed=true; shift; fi
 for flag in "$@"; do
   case "$flag" in
+    --reason=*) continue ;;
     --proxy) printf '  Mode      Local proxy or credential helper\n' ;;
     --*=*) key=${flag%%=*}; printf '  %-9s %s\n' "${key#--}" "${flag#*=}" ;;
   esac
@@ -53,9 +56,11 @@ else
   printf '  Duration  %s\n' "$duration"
 fi
 
-printf '\n  Enter submits the request. Ctrl+C cancels.\n'
-IFS= read -er -p '  Audit reason (optional)  ' reason || cancel
-if [[ -n $reason ]]; then set -- "$@" "--reason=$reason"; fi
+if [[ $reviewed == false ]]; then
+  printf '\n  Enter submits the request. Ctrl+C cancels.\n'
+  IFS= read -er -p '  Audit reason (optional)  ' reason || cancel
+  if [[ -n $reason ]]; then set -- "$@" "--reason=$reason"; fi
+fi
 printf '\n'
 status clear
 trap - INT

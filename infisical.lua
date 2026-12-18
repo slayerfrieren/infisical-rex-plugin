@@ -5,6 +5,7 @@ local fields = {
   path = "string?", duration = "string?", profile = "string?", org = "string?",
   target = "string?", port = "number?", proxy = "boolean?", workspace = "boolean?",
   client = "string?", account_id = "string?", fresh = "boolean?",
+  lookup = "boolean?", reviewed = "boolean?", reason = "string?",
 }
 local clients = { psql = true, ["redis-cli"] = true, mongosh = true }
 
@@ -17,6 +18,10 @@ local function validate(options)
       assert(value:find("%S") and not value:find("%c"), "Invalid PAM option: " .. key)
     end
   end
+  if options.reviewed then
+    assert(options.path and options.duration, "Review the path and duration first")
+  end
+  assert(not options.reason or options.reviewed, "An audit reason needs a reviewed connection")
   if options.port then
     local port = options.port
     assert(port % 1 == 0 and port >= 0 and port <= 65535, "Expected a port from 0 to 65535")
@@ -46,7 +51,7 @@ end
 local function pane_key(session, options)
   if not (session and options.profile and options.path and options.account_id) then return end
   return rex.json.encode({session, options.profile, options.org or "", options.account_id,
-    options.path, options.target or "", options.port or 0, options.duration or "",
+    options.path, options.target or "", options.port or 0, (not options.reviewed and options.duration) or "",
     options.client or (options.workspace and "shell") or (options.proxy and "proxy") or "access"})
 end
 
@@ -72,11 +77,16 @@ end
 
 local function open_tab(ctx, options, name, view)
   validate(options)
-  local key = pane_key(ctx.session_id, options)
+  local function match_key(session)
+    if session and view == "--browse" then return "browser:" .. session end
+    return pane_key(session, options)
+  end
+  local key = match_key(ctx.session_id)
   if key and not options.fresh then
     local existing = resume(ctx.session_id, key)
     if existing then return existing end
   end
+  if options.lookup then return { reused = false } end
   local command = { "/bin/bash", directory .. "/pam.sh", options.path or "", options.duration or "" }
   for _, key in ipairs({ "profile", "org", "target", "port" }) do
     if options[key] then
@@ -85,6 +95,10 @@ local function open_tab(ctx, options, name, view)
   end
   local proxy = options.proxy or options.workspace or options.client
   if proxy then table.insert(command, "--proxy") end
+  if options.reviewed then
+    table.insert(command, 5, "--reviewed")
+    if options.reason then table.insert(command, "--reason=" .. options.reason) end
+  end
   local browser = view and view ~= "--environment"
   if browser then
     command = { "python3", "-I", "-B", directory .. "/browser.py", view, "" }
@@ -143,10 +157,30 @@ local function open_tab(ctx, options, name, view)
     session_id = session_id, window_id = result.window_id,
     block_id = result.block_ids[1], client_block_id = result.block_ids[2],
   }
-  key = pane_key(session_id, options)
+  key = match_key(session_id)
   if key then remember(key, tab) end
   return tab
 end
+
+-- Only UI state lives here. Never retain a launch request or audit reason.
+local saved, saved_order = {}, {}
+rex.action{
+  name = "infisical_browser_state", title = "Infisical · Browser state",
+  args = { scope = "string", state = "string?" },
+  run = function(ctx, args)
+    assert(ctx.session_id and #args.scope <= 128, "Invalid browser scope")
+    local key = ctx.session_id .. ":" .. args.scope
+    if args.state then
+      assert(#args.state <= 8192, "Browser state too large")
+      if not saved[key] then
+        table.insert(saved_order, key)
+        if #saved_order > 32 then saved[table.remove(saved_order, 1)] = nil end
+      end
+      saved[key] = args.state
+    end
+    return { state = saved[key] or "" }
+  end,
+}
 
 rex.action{
   name = "infisical_pam_accounts", title = "Infisical PAM · Browse accounts", category = "Infisical",

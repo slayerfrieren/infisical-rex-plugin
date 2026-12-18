@@ -18,22 +18,40 @@ import (
 type row struct {
 	ID, Path, Type, Status, Checks, Template, Description, Expiry, Blocked, Endpoint string
 	Maximum                                                                          int
+	AccountID, Started                                                               string
+	Remote, NeedsReason                                                              bool
 	Pending, Star, Database                                                          bool
 	Modes                                                                            []string
 }
 
+type browserState struct {
+	Page                          page
+	ID, Query, Kind, Folder, Mode string
+}
+
 type request struct {
-	Op      string `json:"op"`
-	Profile string `json:"profile,omitempty"`
-	Session string `json:"session,omitempty"`
-	ID      string `json:"id,omitempty"`
-	Path    string `json:"path,omitempty"`
-	Type    string `json:"type,omitempty"`
-	Mode    string `json:"mode,omitempty"`
-	Fresh   bool   `json:"fresh,omitempty"`
+	Status    string        `json:"status,omitempty"`
+	Checks    string        `json:"checks,omitempty"`
+	Maximum   int           `json:"maximum,omitempty"`
+	Caption   string        `json:"caption,omitempty"`
+	State     *browserState `json:"state,omitempty"`
+	Restore   bool          `json:"restore,omitempty"`
+	Dashboard bool          `json:"dashboard,omitempty"`
+	Duration  string        `json:"duration,omitempty"`
+	Reason    string        `json:"reason,omitempty"`
+	Op        string        `json:"op"`
+	Profile   string        `json:"profile,omitempty"`
+	Session   string        `json:"session,omitempty"`
+	ID        string        `json:"id,omitempty"`
+	Path      string        `json:"path,omitempty"`
+	Type      string        `json:"type,omitempty"`
+	Mode      string        `json:"mode,omitempty"`
+	Fresh     bool          `json:"fresh,omitempty"`
 }
 
 type response struct {
+	State                            *browserState
+	Warning                          string
 	Profile, Caption, Session, Error string
 	Rows                             []row
 	Reused, Star                     bool
@@ -89,6 +107,11 @@ func run() error {
 	browser := newModel(view, service, demo)
 	browser.popup = os.Args[1] == "--popup"
 	_, err = tea.NewProgram(browser).Run()
+	if err == nil && browser.popup && !demo {
+		if state := browser.snapshot(); state != nil {
+			service(*state)
+		}
+	}
 	return err
 }
 
