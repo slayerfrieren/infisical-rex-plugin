@@ -40,8 +40,13 @@ if [[ $account == -* || $account =~ [[:cntrl:]] || ! $account =~ [^[:space:]/] ]
   exit 2
 fi
 
+helper=
+if [[ ${1:-} == --helper=* ]]; then helper=${1#--helper=}; shift; fi
+reviewed=false
+if [[ ${1:-} == --reviewed ]]; then reviewed=true; shift; fi
 for flag in "$@"; do
   case "$flag" in
+    --reason=*) continue ;;
     --proxy) printf '  Mode      Local proxy or credential helper\n' ;;
     --*=*) key=${flag%%=*}; printf '  %-9s %s\n' "${key#--}" "${flag#*=}" ;;
   esac
@@ -53,11 +58,16 @@ else
   printf '  Duration  %s\n' "$duration"
 fi
 
-printf '\n  Enter submits the request. Ctrl+C cancels.\n'
-IFS= read -er -p '  Audit reason (optional)  ' reason || cancel
-if [[ -n $reason ]]; then set -- "$@" "--reason=$reason"; fi
+if [[ $reviewed == false ]]; then
+  printf '\n  Enter submits the request. Ctrl+C cancels.\n'
+  IFS= read -er -p '  Audit reason (optional)  ' reason || cancel
+  if [[ -n $reason ]]; then set -- "$@" "--reason=$reason"; fi
+fi
 printf '\n'
 status clear
 trap - INT
+if [[ -n $helper ]]; then
+  exec python3 -I -B "${BASH_SOURCE[0]%/*}/workspace.py" "$helper" "$account" "--duration=$duration" "$@"
+fi
 # Keep the terminal and signals attached directly to the interactive CLI.
 exec infisical pam access "$account" "--duration=$duration" "$@"

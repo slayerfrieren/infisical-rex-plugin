@@ -5,17 +5,17 @@ Search Infisical PAM accounts, start connections and switch between them without
 Community project for macOS. Requires Rex, the [Infisical CLI](https://infisical.com/docs/cli/reference), Python 3.9+ with curses and Bash. No Python packages to install. Build the optional Go browser with Go 1.26 or newer.
 
 ```text
- // INFISICAL  PAM                                          sandbox / Demo
+ ∞ Infisical  PAM                                           sandbox / Demo
  ← [Accounts]  Sessions  Requests  Favorites →
 
- Search  postgres                                                     2 / 5
-
- ACCOUNT                       TYPE        ACCESS       │ ACCOUNT DETAILS
- ★ staging/reports             postgres    Direct       │ staging/reports
-   production/analytics        postgres    Approval     │ postgres · Reporting
-                                                       │
-                                                       │ Access   Direct
-                                                       │ Checks   MFA
+ Search  postgres▏  2 / 5
+ Matched type · postgres
+ ACCOUNT                   TYPE             ACCESS       │ DETAILS
+ › ★ staging/reports       ▤ PostgreSQL     Direct       │ staging/reports
+   production/analytics    ▤ PostgreSQL     Approval     │ ▤ PostgreSQL  Reporting
+                                                         │
+                                                         │ Access   Direct
+                                                         │ Checks   MFA
 
  Enter   Connect
  Tab Mode  ? Help  Esc Back  ^F Star  ^N New  ^T Type  ^G Folder  ^R Refresh
@@ -42,7 +42,7 @@ cd ~/infisical-rex-plugin
 go build -trimpath -o bin/infisical-rex ./cmd/infisical-rex
 ```
 
-Rebuild after updating the checkout. New browser panes use this binary when present. Move it out of `bin/` to return to curses. Python still handles the catalog, the one-shot picker and connection helpers.
+Rebuild after updating the checkout and run `rex config check && rex config reload` to refresh the Lua actions. New browser panes use this binary when present. Move it out of `bin/` to return to curses. Python still handles the catalog, the one-shot picker and connection helpers.
 
 If necessary, sign in with `infisical login`. Confirm your profile and organization. PAM starts in your home directory, so a profile binding in another directory will not follow you.
 
@@ -75,19 +75,43 @@ For the default setup, press **⌘⇧K**, release it, then press one letter. Wit
 | A | Quick Connect | Search in a native picker or floating browser. SSH opens in a terminal. Common databases get a proxy and shell side by side. |
 | B | Browse accounts | Keep a searchable list in its own tab and open connections in other tabs. |
 | S | Switch tabs | Focus a PAM terminal in this Rex session, including prompts and finished tabs. |
-| R | My pending requests | Read-only list of visible accounts with a pending session request. Ctrl+R refreshes. |
+| R | My access requests | Review decisions and connect to a granted account. Ctrl+R refreshes. |
 | F | Favorites | Browse accounts starred with Ctrl+F in the active profile. |
 | E | Environment shell | Choose a linked project directory, environment and folder. Type `open` to start Bash with the selected secrets. |
 
 ### Go browser
 
-Open the floating browser or Browse accounts. Use **←** and **→** to switch between Accounts, Sessions, Requests and Favorites. Search while the catalog loads. Sessions shows local PAM panes in the current Rex session. Enter focuses the selected pane. Requests is read-only.
+Open the floating browser or Browse accounts. Use **←** and **→** to switch between Accounts, Sessions, Requests and Favorites. Each view remembers its own search, filters, selection and mode while the browser stays open. Browse accounts focuses its existing live tab. The popup refocuses the layer in the current window and restores the last account view after reopening.
+
+Start typing while the catalog loads. Search checks the account path, type, access status, template and description. The line below Search explains matches outside the selected account’s path. Literal matches appear before fuzzy path and type matches. Try `pstgrs` for PostgreSQL.
+
+The Go browser uses your Rex theme’s ANSI palette. A small arrow and bold text mark the selected account. Wide tables show folders separately and the Details panel shows the full path. In smaller panes, the table shortens the folder first to keep account names readable.
+
+Rex displays bundled resource logos in the Type column, Details and access review. The [resource marks](cmd/infisical-rex/icons/README.md) retain their own colors and load offline. Terminals without Kitty graphics use text symbols beside the same resource names.
+
+During loading, a Lissajous curve traces the infinity mark in Infisical Volt (`#E6F256`). The small header symbol and the text fallback on terminals without Kitty graphics use your theme’s yellow.
 
 - Click a view or a row. The scroll wheel moves the selection. Inspect the details, then click **[Open]** to connect or **[Focus]** to switch to an existing pane. Selecting a row alone never launches a connection.
 - Click **Tab Mode** to change how an account opens. The other visible footer shortcuts are clickable too. **[x]** closes the browser or dismisses help.
 - **Ctrl+T** cycles resource types. **Ctrl+G** cycles folders in account views. Combine both with search. Esc clears the query, then filters.
-- **?** shows shortcuts. Set `INFISICAL_REX_REDUCED_MOTION=1` in the Rex host environment to turn off loading animation.
-- **Ctrl+R** fetches a fresh snapshot and clears filters. A live process alone does not establish an active grant.
+- **?** shows shortcuts. Set `INFISICAL_REX_REDUCED_MOTION=1` in the Rex host environment for a static Infisical mark and no spinner or view transitions.
+- **Ctrl+R** refreshes in place. It preserves filters, mode and the selected ID where available. **Esc** clears the query, then filters.
+- **Ctrl+B** opens the folder and type picker. Use arrows and Space or click to select one folder and any number of types. Press Enter to apply.
+- **Ctrl+Y** toggles recent launches in Accounts or Favorites. The most recent tab launch or reuse comes first. An opened tab can still be waiting for authentication.
+- **Ctrl+O** switches profile and optional organization ID for this browser instance. Tab changes fields, Ctrl+U clears a field and Enter applies. Blank fields follow the CLI defaults. Use `infisical profile list` for names and a dedicated profile for a sub-organization.
+- **Ctrl+L**, then Enter opens interactive CLI login and refreshes after success. Only sign in on a trusted Rex host.
+
+### Sessions and approvals
+
+**Sessions** combines two sources. Choose **Focus** on a local Rex pane to return to it. For an active Infisical session, the dashboard shows the remaining time from the server expiry. **Reconnect** checks the account and starts a fresh review. It leaves the original session alone. Reconnect suggests your last available mode for that account. Only the signed-in user's active sessions visible to that user appear. If listing is unavailable, local panes still work.
+
+The full browser refreshes every 30 seconds while idle. **●** marks an open Rex pane or active server session. Check Details for each source. **Ctrl+J** focuses a known local pane. **Running** indicates an Infisical process, **Listening** adds a verified local endpoint and **Active PAM** counts server sessions. The lightweight switcher (**S**) is local only.
+
+In Sessions, use **Ctrl+E** to request copying a loopback endpoint through the terminal clipboard. **Ctrl+W**, then Enter interrupts a managed proxy after rechecking the pane and process. This can disconnect other clients using the proxy. The browser never terminates a server session by account name.
+
+For **Approval** accounts, confirm **Request access** to submit a session request directly to Infisical. The browser stays open on Requests. Check Requests before retrying an uncertain submission. The list shows the latest available decision per visible account for the signed-in user, including denied, cancelled and expired requests where permitted. History reads at most 20 pages per refresh. Pending and current grant status come from the account catalog, even when history is unavailable.
+
+A current grant shows **✓** and its remaining time when available. Press **Enter** to review a new connection. Approval alone never opens a session. While the browser is open, it alerts on observed pending-to-granted changes and within five minutes of grant or session expiry. macOS notifications depend on host permissions. Set `INFISICAL_REX_NOTIFICATIONS=0` to keep only the browser message and terminal bell.
 
 ### Connecting
 
@@ -106,17 +130,30 @@ Try **B** and type part of a path, type, template or access status. For example,
 
 Quick Connect, Browse and Favorites remember the most recently opened tab for each profile, account and mode in this Rex session. Enter can return you to an unfinished prompt. Use **Ctrl+N** for a different duration or a second session. Manual paths always open a new tab. Reloading the Rex config clears this memory.
 
-For a new connection, review the account, choose a duration (default `1h`) and enter an audit reason if needed. Enter at the reason prompt invokes `infisical pam access`. Ctrl+C cancels before submission. Infisical enforces its policies and handles authentication.
+In the Go browser, choose an account and press Enter to reuse a matching connection or open **Review access**. The default duration is one hour or the account limit if shorter. Click a preset, or choose Edit for a custom duration such as `1h15m`. Use Tab or Shift+Tab to move between duration, audit reason and confirmation. In the reason field, Enter moves to confirmation. Press Enter again to submit, or click Connect or Request access. Esc cancels the review.
+
+The browser checks the selected account and policy again before launch. The CLI handles interactive authentication, MFA and session creation. Keep the connection tab open for any prompts. Quick Connect, manual paths and the curses fallback keep the original in-tab prompts.
 
 The **Connect**, **Start SSH proxy** and **Proxy + Shell** palette actions open a picker inside the connection tab. For a proxy, wait for the CLI's instructions and use your own client. The right-hand shell is independent. Closing it does not stop the proxy. Stop the proxy explicitly when finished.
 
-### Database clients
+### Resource workspaces
 
-In **B**, select a PostgreSQL, Redis or MongoDB account and press **Tab** twice from Connect. Check for **Proxy + psql**, **Proxy + redis-cli** or **Proxy + mongosh**, then press **Enter**. In native Quick Connect, select the row with the client in its subtitle. The default database choice remains Proxy + Shell.
+**Tab** changes the suggested mode before review. The full Go browser prefers the last available mode used for this account, then an installed client. Check the mode before connecting. The quick picker and curses fallback retain their simpler flows.
 
-Install the client on the Rex host. Complete the prompts in the left pane. The right pane waits up to ten minutes for the local listener and then starts the client. Ctrl+C in the right pane cancels the wait. End the proxy separately in the left pane when done.
+| Resource | Handoff |
+|---|---|
+| SSH | Named interactive shell or optional local proxy |
+| PostgreSQL, MySQL, Redis, MongoDB | Proxy with `psql`, `mysql`, `redis-cli` or `mongosh` when installed |
+| SQL Server, Oracle DB, ClickHouse, Snowflake | Proxy + Shell for your own client |
+| CockroachDB | Icon and discovery support. CLI 0.44.13 lacks a launch handler. |
+| Kubernetes | Temporary kubeconfig with a scoped `kubectl` shell or `k9s` |
+| AWS IAM, GCP service account | Scoped `aws` or `gcloud` shell using private temporary configuration |
+| Azure CLI | The Infisical CLI runs `az` login and its interactive shell |
+| Windows, Windows AD | Proxy + RDP opens the matching CLI-generated file in the default macOS client. Use Ctrl+T in Windows AD connection review to specify a target. |
 
-The PostgreSQL shortcut opens the `postgres` database. Use Proxy + Shell if you need a different initial database, custom flags or another client. If the client fails, check the proxy pane before starting another request.
+Complete prompts in the left pane for paired clients. The client waits up to ten minutes for a verified local listener. Exiting a paired database client interrupts its original proxy. Check Sessions after cancellation, abrupt pane closure or a failed handoff. Stop independent proxies, including RDP, explicitly. PostgreSQL defaults to the `postgres` database. Choose Proxy + Shell for different database settings.
+
+Scoped workspaces use a temporary home for the interactive shell. Save work elsewhere. Exiting the shell ends the helper and removes its temporary directory. Plain Connect delegates configuration and cleanup to the installed CLI. This may affect your regular client configuration.
 
 ### Environment shell
 

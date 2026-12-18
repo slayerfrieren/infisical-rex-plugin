@@ -1,10 +1,12 @@
 """Infisical account browser for Rex terminal blocks."""
 import curses as c
+import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import textwrap
 
@@ -16,11 +18,27 @@ import favorites
 import rex_tabs
 
 MODES = ("Connect", "Proxy + Shell", "Proxy")
-DATABASES = {"postgres", "mysql", "mssql", "mongodb", "clickhouse", "redis"}
+HELPERS = {"kubernetes": ("kubectl", "k9s"), "aws-iam": ("aws",), "gcp-service-account": ("gcloud",)}
+REQUIRED = {"azure-cli": "az", "gcp-service-account": "gcloud"}
+TOOLS = set(CLIENTS.values()) | set(REQUIRED.values()) | {h for group in HELPERS.values() for h in group}
+DATABASES = {"oracledb", "snowflake", "cockroachdb", "postgres", "mysql", "mssql", "mongodb", "clickhouse", "redis"}
 ERRORS = (OSError, subprocess.SubprocessError, http.client.HTTPException, ValueError, KeyError, TypeError)
 
 
+def installed_tools():
+    tools = [tool for tool in TOOLS if shutil.which(tool)]
+    if sys.platform == "darwin" and os.access("/usr/bin/open", os.X_OK):
+        tools.append("RDP")
+    return tools
+
+
 def modes(row):
+    if row and row["type"] in HELPERS:
+        return ("Connect", *("Scoped " + tool for tool in HELPERS[row["type"]]))
+    if row and row["type"] in ("windows", "windows-ad"):
+        return ("Connect", "Proxy + RDP") if sys.platform == "darwin" else ("Connect",)
+    if row and row["type"] == "azure-cli":
+        return ("Connect",)
     client = CLIENTS.get(row["type"]) if row else None
     return ("Connect", "Proxy + Shell", "Proxy + " + client, "Proxy") if client else MODES
 
@@ -35,6 +53,10 @@ def launch_options(path, mode, profile, row=None):
         options["workspace"] = True
     elif mode == "Proxy":
         options["proxy"] = True
+    elif mode == "Proxy + RDP":
+        options["client"] = "RDP"
+    elif mode.startswith("Scoped "):
+        options["helper"] = mode.split()[1]
     elif mode != "Connect":
         options["client"] = CLIENTS[row["type"]]
     return options
@@ -42,18 +64,23 @@ def launch_options(path, mode, profile, row=None):
 
 def quick_menu():
     """Only pass picker labels and routing hints to Rex, never CLI output."""
-    profile, caption, rows = accounts.load([])
+    meta = {}
+    profile, caption, rows = accounts.load([], dashboard=meta)
     items, targets = [], {}
     for row in rows:
-        if row["blocked"]:
+        if row["blocked"] or row["pending"]:
             continue
         choices = [MODES[int(row["type"] in DATABASES)]]
-        if row["type"] in CLIENTS:
+        if row["type"] in HELPERS:
+            choices = ["Scoped " + t for t in HELPERS[row["type"]] if t in installed_tools()] + ["Connect"]
+        if row["type"] in CLIENTS and CLIENTS[row["type"]] in installed_tools():
             choices.append("Proxy + " + CLIENTS[row["type"]])
         detail = " · ".join(filter(None, [row["status"], row["checks"]]))
         for mode in choices:
             key = str(len(items) + 1)
             targets[key] = launch_options(row["path"], mode, profile, row)
+            if meta.get("identity"):
+                targets[key]["scope"] = meta["identity"]
             items.append(dict(id=key, title=row["path"], subtitle=row["type"] + " · " + mode, detail=detail))
     return dict(caption=caption, items=items, targets=targets)
 
@@ -63,10 +90,10 @@ def status(state):
     sys.stdout.flush()
 
 
-def new_tab(options):
+def new_tab(options, action="infisical_pam"):
     result = subprocess.run(
         ["rex", "--autostart=false", "do", "-b", os.environ["REX_BLOCK"],
-         "infisical_pam", "--args", "-", "--json"],
+         action, "--args", "-", "--json"],
         input=json.dumps(options), text=True, capture_output=True, timeout=12,
     )
     if result.returncode:
@@ -311,32 +338,150 @@ def browse(win, view, flags, session=None):
             notice = ""
 
 
+def browser_state(profile, caption, state=None, identity=""):
+    scope = hashlib.sha256((profile + "\0" + caption + "\0" + identity).encode()).hexdigest()
+    options = {"scope": scope}
+    if state is not None:
+        options["state"] = json.dumps(state)
+    try:
+        value = new_tab(options, "infisical_browser_state").get("state")
+        return json.loads(value) if value else None
+    except (accounts.CatalogError, *ERRORS):
+        return None
+
+
+def current_account(request, profile, caption, rows):
+    if profile != request["profile"] or caption != request["caption"]:
+        raise accounts.CatalogError("Profile changed. Refresh before continuing.")
+    matched = [r for r in rows if r["id"] == request["id"] and r["path"] == request["path"]]
+    if len(matched) != 1 or matched[0]["blocked"]:
+        raise accounts.CatalogError("Account changed or unavailable. Refresh Accounts.")
+    return matched[0]
+
+
+def managed():
+    try:
+        return new_tab({}, "infisical_managed").get("records") or []
+    except (accounts.CatalogError, *ERRORS):
+        return []
+
+
+def metadata(request):
+    return dict(identity="", history=bool(request.get("history")), activity=bool(request.get("activity")))
+
+
+def scope_flags(request):
+    return ["--" + key + "=" + request[key] for key in ("profile", "org") if request.get(key)]
+
+
+def verify(request, profile, caption, identity, rows):
+    account = current_account(request, profile, caption, rows)
+    if (identity != request.get("identity", "") or account["type"] != request["type"]
+            or account["status"] != request["status"] or account["pending"]
+            or account["checks"] != request.get("checks", "")
+            or (account["maximum"] or 0) != request.get("maximum", 0)):
+        raise accounts.CatalogError("Access requirements changed. Refresh Accounts.")
+    if account["needsReason"] and not request.get("reason", "").strip():
+        raise accounts.CatalogError("An audit reason is required.")
+    return account
+
+
 def bridge(request):
     """Single operation over private stdin/stdout pipes. Never forward CLI output."""
     operation = request["op"]
-    if operation == "catalog":
-        profile, caption, rows = accounts.load([])
+    flags = scope_flags(request)
+    meta = metadata(request)
+    if operation == "save":
+        browser_state(request["profile"], request["caption"], request["state"], request.get("identity", ""))
+        return {}
+    if operation == "request":
+        def approve(profile, caption, identity, rows, submit):
+            row = verify(request, profile, caption, identity, rows)
+            seconds = request["seconds"]
+            if (row["status"] != "Approval" or type(seconds) is not int or seconds <= 0
+                    or (row["maximum"] and seconds > row["maximum"])):
+                raise accounts.CatalogError("Check approval requirements and duration.")
+            submit(row["id"], seconds, request.get("reason", "").strip())
+        accounts.load(flags, approval=approve)
+        return {}
+    if operation in ("catalog", "reconnect"):
+        profile, caption, rows = accounts.load(flags, dashboard=meta)
+        if operation == "reconnect":
+            if request.get("identity", "") != meta["identity"]:
+                raise accounts.CatalogError("Login changed. Refresh Sessions.")
+            rows = [current_account(request, profile, caption, rows)]
+        panes = managed() if meta["identity"] else []
         for row in rows:
             row["star"] = favorites.marker(profile, row).is_file()
             row["modes"] = modes(row)
             row["database"] = row["type"] in DATABASES
-        return dict(profile=profile, caption=caption, rows=rows)
+            row["pane"] = next((item["block"] for item in panes if item["scope"] == meta["identity"]
+                                and item["account"] == row["id"]), "")
+            row["active"] = sum(s["accountId"] == row["id"] for s in meta.get("active", []))
+        state = browser_state(profile, caption, identity=meta["identity"]) if request.get("restore") else None
+        old_cli = False
+        if any(r["type"] == "cockroachdb" for r in rows):
+            old_cli = "0.44.13" in accounts.cli("--version")
+        if meta.get("activityUnavailable"):
+            meta.setdefault("warning", "Activity unavailable · local indicators only")
+        return dict(profile=profile, caption=caption, rows=rows, state=state, identity=meta["identity"],
+                    unsupportedCockroach=old_cli,
+                    warning=meta.get("warning", ""), active=meta.get("active", []),
+                    installed=installed_tools())
     if operation == "panes":
         session = rex_tabs.rex("block", "inspect", os.environ["REX_BLOCK"], "--json")["session_id"]
-        return dict(session=session, caption="Current Rex session", rows=rex_tabs.listing(session))
-    if operation == "focus":
-        rex_tabs.focus(request["session"], request["id"])
+        rows = rex_tabs.listing(session)
+        result = dict(session=session, caption="Current Rex session", rows=rows)
+        if request.get("dashboard"):
+            try:
+                profile, caption, remote = accounts.load(flags, sessions=True, dashboard=meta)
+                result.update(profile=profile, caption=caption, identity=meta["identity"])
+                known = {p["block"] for p in managed() if p["proxy"] and p["scope"] == meta["identity"]}
+                for row in rows:
+                    row["managed"] = row["id"] in known and row["type"] == "PAM proxy"
+                rows.extend(remote)
+            except (accounts.CatalogError, *ERRORS):
+                result["warning"] = "PAM session list unavailable · local panes only"
+        return result
+    if operation == "stop":
+        bid = request["id"]
+        session = rex_tabs.rex("block", "inspect", os.environ["REX_BLOCK"], "--json")["session_id"]
+        if session != request["session"] or not any(
+                p["session"] == session and p["proxy"] and p["block"] == bid
+                and p["scope"] == request.get("identity") for p in managed()):
+            raise accounts.CatalogError("Proxy is no longer managed. Refresh Sessions.")
+        rex_tabs.stop_proxy(session, bid, request["pid"])
         return {}
     if operation == "star":
         return dict(star=favorites.toggle(request["profile"], {"id": request["id"]}))
-    if operation == "open":
+    if operation in ("open", "lookup"):
         row = {"id": request["id"], "type": request["type"]} if request.get("id") else None
         if request["mode"] not in modes(row):
             raise accounts.CatalogError("Choose a supported connection mode.")
         options = launch_options(request["path"], request["mode"], request.get("profile"), row)
+        if request.get("identity"):
+            options["scope"] = request["identity"]
+        for key in ("org", "target"):
+            if request.get(key):
+                options[key] = request[key]
+        if operation == "lookup":
+            options["lookup"] = True
+        elif request.get("duration"):
+            profile, caption, rows = accounts.load(flags, dashboard=meta)
+            current = verify(request, profile, caption, meta["identity"], rows)
+            if current["status"] == "Approval":
+                raise accounts.CatalogError("Submit an access request first.")
+            options.update(reviewed=True, duration=request["duration"])
+            if request.get("reason"):
+                options["reason"] = request["reason"]
+        if operation == "open":
+            client = options.get("client") or options.get("helper") or REQUIRED.get(request.get("type"))
+            if client and client not in installed_tools():
+                raise accounts.CatalogError(f"Install {client} or change mode with Tab.")
         if request.get("fresh"):
             options["fresh"] = True
-        return dict(reused=bool(new_tab(options).get("reused")))
+        tab = new_tab(options)
+        return dict(reused=bool(tab.get("reused")), pane=tab.get("block_id",""))
     raise ValueError("Unknown operation")
 
 
@@ -346,6 +491,10 @@ def main(args):
             response = bridge(json.load(sys.stdin))
         except accounts.CatalogError as exc:
             response = {"error": str(exc)}
+        except subprocess.TimeoutExpired:
+            response = {"error": "Operation timed out. Check Rex and refresh before retrying."}
+        except FileNotFoundError:
+            response = {"error": "Missing executable. Check infisical and rex on PATH."}
         except ERRORS:
             response = {"error": "Could not complete the operation. Check your profile and Rex session."}
         print(json.dumps(response))
