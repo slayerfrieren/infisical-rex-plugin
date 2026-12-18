@@ -50,6 +50,13 @@ func (m *model) navigation(x int) (string, string) {
 		items = append(items, control{label, title})
 	}
 	items = append(items, control{text.Render("→"), "right"})
+	if m.width >= 66 && (m.page == accounts || m.page == favorites) {
+		recent := text.Render("Recent")
+		if m.recent {
+			recent = highlight.Render("[Recent]")
+		}
+		items = append(items, control{recent, "ctrl+y"})
+	}
 	return controls(items, x)
 }
 
@@ -70,6 +77,12 @@ func (m *model) footer(x int) (string, string) {
 			items = append(items, control{"^N New", "ctrl+n"})
 		}
 	}
+	if !m.overlay && !m.manual {
+		items = append(items, control{"^B Filters", "ctrl+b"}, control{"^O Switch", "ctrl+o"})
+		if m.page == accounts || m.page == favorites {
+			items = append(items, control{"^Y Recent", "ctrl+y"})
+		}
+	}
 	// Only display complete controls, especially the fresh-connection action.
 	remaining := m.width - 2*leftMargin
 	for i, item := range items {
@@ -84,7 +97,7 @@ func (m *model) footer(x int) (string, string) {
 }
 
 func (m *model) button() string {
-	if m.busy != "" || m.notice != "" || m.page == requests || (!m.manual && (len(m.visible) == 0 || m.selected().Blocked != "")) {
+	if m.busy != "" || m.page == requests && !m.requestReady(m.selected()) || m.selected().Pending || (!m.manual && (len(m.visible) == 0 || m.selected().Blocked != "")) {
 		return ""
 	}
 	if m.page == sessions {
@@ -113,6 +126,19 @@ func (m *model) click(event tea.MouseClickMsg) tea.Cmd {
 	if x < 0 || x >= width {
 		return nil
 	}
+	if p := m.choice; p != nil {
+		if p.action == "filters" && y >= 4 {
+			i := max(0, p.cursor-(m.height-5)+1) + y - 4
+			if i <= len(p.folders)+len(p.kinds) {
+				p.cursor = i
+				return m.pickKey("space", "")
+			}
+		}
+		if p.action == "scope" && (y == 2 || y == 3) {
+			p.cursor = y - 2
+		}
+		return nil
+	}
 	if y == 0 && x >= width-3 {
 		if m.form != nil {
 			m.form = nil
@@ -135,7 +161,7 @@ func (m *model) click(event tea.MouseClickMsg) tea.Cmd {
 	switch y {
 	case 1:
 		_, key := m.navigation(x)
-		if key == "left" || key == "right" {
+		if key == "left" || key == "right" || key == "ctrl+y" {
 			return m.shortcut(key, "")
 		}
 		for i, title := range titles[:quick] {

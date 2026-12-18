@@ -12,11 +12,11 @@ import (
 )
 
 type wizard struct {
-	account                   row
-	launch                    request
-	duration, reason, problem string
-	field                     int
-	replace                   bool
+	account                           row
+	launch                            request
+	duration, reason, problem, target string
+	field                             int
+	replace                           bool
 }
 
 var durationPattern = regexp.MustCompile("^(?:[0-9]+h)?(?:[0-9]+m)?(?:[0-9]+s)?$")
@@ -39,6 +39,9 @@ func (m *model) review(account row, req request) {
 	req.Op = "open"
 	req.Status, req.Checks, req.Maximum = account.Status, account.Checks, account.Maximum
 	m.notice = ""
+	if account.Type == "windows-ad" && account.Status != "Approval" {
+		req.Fresh = true
+	}
 	m.form = &wizard{account: account, launch: req, duration: durationText(seconds), field: 1}
 }
 
@@ -81,6 +84,10 @@ func (f *wizard) edit(text string) {
 		} else {
 			f.problem = "Duration too long."
 		}
+	} else if f.field == 3 {
+		if len(f.target)+len(text) <= 255 {
+			f.target += printable(text)
+		}
 	} else if f.field == 1 {
 		if utf8.RuneCountInString(f.reason+text) > 500 {
 			f.problem = "Maximum 500 characters. Paste ignored."
@@ -96,7 +103,15 @@ func (m *model) formKey(key, text string) tea.Cmd {
 	switch key {
 	case "esc", "cancel":
 		m.form = nil
+	case "ctrl+t":
+		if f.account.Type == "windows-ad" && f.account.Status != "Approval" {
+			f.field = 3
+		}
 	case "tab", "down", "shift+tab", "up":
+		if f.field == 3 {
+			f.field = 1
+			return nil
+		}
 		step := 1
 		if key == "up" || key == "shift+tab" {
 			step = 2
@@ -119,6 +134,9 @@ func (m *model) formKey(key, text string) tea.Cmd {
 		if f.field == 0 {
 			v = &f.duration
 		}
+		if f.field == 3 {
+			v = &f.target
+		}
 		if key == "ctrl+u" || (f.field == 0 && f.replace) {
 			*v = ""
 		} else if len(*v) > 0 {
@@ -127,6 +145,10 @@ func (m *model) formKey(key, text string) tea.Cmd {
 		}
 		f.replace = false
 	case "enter", "confirm":
+		if key == "enter" && f.field == 3 {
+			f.field = 1
+			return nil
+		}
 		if key == "enter" && f.field == 0 {
 			if f.problem = f.durationError(); f.problem != "" {
 				f.replace = true
@@ -145,6 +167,12 @@ func (m *model) formKey(key, text string) tea.Cmd {
 		}
 		req := f.launch
 		req.Duration = f.duration
+		req.Target = strings.TrimSpace(f.target)
+		if f.account.Status == "Approval" {
+			req.Op = "request"
+			d, _ := time.ParseDuration(f.duration)
+			req.Seconds = int64(d / time.Second)
+		}
 		req.Reason = strings.TrimSpace(f.reason)
 		m.form = nil
 		return m.start(req)
@@ -173,6 +201,8 @@ func (f *wizard) buttons(y, x int) (string, string) {
 
 func (m *model) formClick(x, y int) tea.Cmd {
 	switch y {
+	case 3:
+		return m.formKey("ctrl+t", "")
 	case 4:
 		return m.formKey("custom", "")
 	case 7, 8:
@@ -240,7 +270,23 @@ func (m *model) formView(width int, icons *iconList) []string {
 	if f.field == 2 {
 		lines[12] = accent.Render("Enter Submit   Esc Back")
 	}
-	lines[3] = text.Render("Profile    " + printable(f.launch.Profile))
+	scope := f.launch.Caption
+	if scope == "" {
+		scope = f.launch.Profile
+	}
+	lines[3] = text.Render("Profile    " + printable(scope))
+	if f.account.Type == "windows-ad" && f.account.Status != "Approval" {
+		lines[3] = "Ctrl+T Target  " + f.target
+		if f.field == 3 {
+			lines[3] = highlight.Render(lines[3] + "▏")
+		}
+	}
+	if f.problem == "" && f.account.Status != "Approval" && (f.account.Type == "windows" || f.account.Type == "windows-ad") {
+		lines[9] = "Open the .rdp file shown by the CLI"
+		if f.launch.Mode == "Proxy + RDP" {
+			lines[9] = "Opens your default RDP app via the local proxy"
+		}
+	}
 	if m.height >= 17 {
 		label := icons.label(r.Type, leftMargin, len(lines)+2)
 		lines = append(lines, "", m.divider(width), resource.Render(label+"  "+printable(r.Template)))

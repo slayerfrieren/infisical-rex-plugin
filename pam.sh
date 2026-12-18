@@ -40,6 +40,8 @@ if [[ $account == -* || $account =~ [[:cntrl:]] || ! $account =~ [^[:space:]/] ]
   exit 2
 fi
 
+helper=
+if [[ ${1:-} == --helper=* ]]; then helper=${1#--helper=}; shift; fi
 reviewed=false
 if [[ ${1:-} == --reviewed ]]; then reviewed=true; shift; fi
 for flag in "$@"; do
@@ -64,5 +66,8 @@ fi
 printf '\n'
 status clear
 trap - INT
+if [[ -n $helper ]]; then
+  exec python3 -I -B "${BASH_SOURCE[0]%/*}/workspace.py" "$helper" "$account" "--duration=$duration" "$@"
+fi
 # Keep the terminal and signals attached directly to the interactive CLI.
 exec infisical pam access "$account" "--duration=$duration" "$@"

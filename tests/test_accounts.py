@@ -105,3 +105,60 @@ class CatalogTests(unittest.TestCase):
             data = browser.bridge(dict(op="panes", dashboard=True))
         self.assertIn("local panes only", data["warning"])
         self.assertEqual(data["rows"], [{"id": "local"}])
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_history_latest_scoped_decision(self):
+        rows = [dict(id="a", folderId="f")]
+        def record(user, when, state, **other):
+            return dict(requesterId=user, accessType="session", status=state, createdAt=when,
+                        requestData={"requestData":{"accountId":"a", "reason":"private"}}, **other)
+        events = [record("other", "4", "approved"), record("me","2","rejected"),
+                  record("me","1","approved"), dict(record("me","3","approved"),accessType="credentials")]
+        def get(url):
+            return {"requests":events, "totalCount":len(events)}
+        self.assertTrue(accounts.history(get,rows,"me"))
+        self.assertEqual(rows[0]["decision"], "Denied")
+        self.assertNotIn("private",json.dumps(rows))
+        events.append(record("me","5","approved",grantStatus="expired"))
+        accounts.history(get,rows,"me")
+        self.assertEqual(rows[0]["decision"],"Expired")
+        self.assertFalse(accounts.history(lambda _: {},rows,"me"))
+
+    @patch("accounts.http.client.HTTPSConnection")
+    @patch("accounts.cli")
+    def test_request_once_and_scope(self, cli, https):
+        import browser
+        info="Profile: demo\nOrganization: Test (org)\nDomain: https://example.test"
+        claims=dict(organizationId="org",userId="me")
+        token="test."+base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")+".test"
+        cli.side_effect=[info,token]*5
+        item=dict(id="id", name="db",folderName="demo", accountType="postgres",canLaunch=True,
+                  requiresApproval=True,requireReason=True,maxAccessDurationSeconds=1800)
+        from unittest.mock import Mock
+        def reply(body):
+            return Mock(status=200,read=lambda:json.dumps(body))
+        read=reply(dict(accounts=[item],totalCount=1))
+        conn=https.return_value
+        conn.getresponse.side_effect=[read,read,read,read,reply({"request":{"id":"a"}})]
+        meta={}
+        accounts.load([],dashboard=meta)
+        req=dict(op="request",status="Approval",type="postgres",profile="demo",caption="demo / Test",
+                 identity=meta["identity"],path="demo/db",reason="ticket",seconds=900,id="id",checks="Reason",maximum=1800)
+        for invalid in (dict(req,identity="stale"),dict(req,seconds=3600)):
+            with self.assertRaises(accounts.CatalogError):
+                browser.bridge(invalid)
+        browser.bridge(req)
+        posts=[x for x in conn.request.call_args_list if x.args[0]=="POST"]
+        self.assertEqual(len(posts),1)
+        self.assertEqual(posts[0].args[1],"/api/v1/pam/access-requests")
+        self.assertEqual(json.loads(posts[0].kwargs["body"]),
+                         {"accountId":"id","reason":"ticket","duration":"900s","accessType":"session"})
+
+    def test_ambiguous_response_never_retries(self):
+        from unittest.mock import Mock
+        conn=Mock()
+        conn.getresponse.side_effect=TimeoutError()
+        with self.assertRaisesRegex(accounts.CatalogError,"unconfirmed"):
+            accounts.submit(conn,"mock","demo",900,"test")
+        self.assertEqual(conn.request.call_count,1)

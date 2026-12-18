@@ -78,6 +78,10 @@ pam.favorite("db", "Demo DB", {{
         else:
             raise TimeoutError("Private Rex server did not start")
 
+    def setUp(self):
+        # Each test gets an empty history. The Rex server is shared by the class.
+        (self.plugin.parent / "config/infisical-rex/recent.json").unlink(missing_ok=True)
+
     def rex(self, *args):
         result = subprocess.run(self.command + list(args), env=self.env, text=True,
                                 capture_output=True, timeout=10)
@@ -164,6 +168,10 @@ pam.favorite("db", "Demo DB", {{
         self.assertIn("Unavailable", screen)
         self.rex("send", *self.tab, "postgres")
         self.assertNotIn("demo/bastion", self.screen("1 / 3"))
+        if os.environ.get("TEST_GO_BROWSER") == "1":
+            self.screen("Proxy + psql")
+            for _ in range(2):
+                self.rex("send-key", *self.tab, "tab")
         self.rex("send-key", *self.tab, "tab")
         self.screen("Proxy + Shell")
         self.rex("send-key", *self.tab, "enter")
@@ -208,9 +216,12 @@ pam.favorite("db", "Demo DB", {{
         self.screen("demo/bastion")
         self.rex("send", *self.tab, "postgres")
         self.screen("1 / 3")
-        for mode in ("Proxy + Shell", "Proxy + psql"):
-            self.rex("send-key", *self.tab, "tab")
-            self.screen(mode)
+        if os.environ.get("TEST_GO_BROWSER") == "1":
+            self.screen("Proxy + psql")
+        else:
+            for mode in ("Proxy + Shell", "Proxy + psql"):
+                self.rex("send-key", *self.tab, "tab")
+                self.screen(mode)
         self.rex("send-key", *self.tab, "enter")
         self.review()
         self.screen("Opened demo/db")
@@ -342,6 +353,10 @@ pam.favorite("db", "Demo DB", {{
         screen = self.screen("› demo/db")
         self.assertEqual(self.rex("window", "ls", "-s", session).count("PAM · demo/db"), 0)
         y = next(i for i, line in enumerate(screen.splitlines(), 1) if "[Open]" in line)
+        # Choose the single-pane Connect mode for the literal argument check.
+        for _ in range(2):
+            self.rex("send-key", "-s", session, "tab")
+        self.screen("Enter   Connect")
         click(4, y)
         self.assertIn("30m", self.screen("Audit reason (required)"))
         click(16, 12)
@@ -471,6 +486,36 @@ dofile("{self.plugin}/quick.lua")
         self.screen("Unavailable for launch")
         self.rex("send-key", *self.tab, "ctrl+r")
         self.assertIn("demo/bastion", self.screen("3 / 3"))
+
+    @unittest.skipUnless(os.environ.get("TEST_GO_BROWSER") == "1", "Go navigation")
+    def test_filters_refresh_and_switcher(self):
+        self.launch("infisical_pam_accounts")
+        self.screen("demo/bastion")
+        self.rex("send-key", *self.tab, "ctrl+b")
+        self.screen("Folders & resource types")
+        self.rex("send-key", *self.tab, "down")
+        self.rex("send-key", *self.tab, "space")
+        self.screen("[x] Folder")
+        self.rex("send-key", *self.tab, "enter")
+        self.rex("send", *self.tab, "pstgrs")
+        self.screen("Fuzzy match")
+        self.rex("send-key", *self.tab, "ctrl+r")
+        self.assertIn("pstgrs", self.screen("1 / 3"))
+        self.rex("send-key", *self.tab, "ctrl+o")
+        self.screen("Switch profile")
+        self.rex("send-key", *self.tab, "escape")
+        self.screen("pstgrs")
+
+    def test_managed_registry(self):
+        tab = self.launch("infisical_pam", "path=demo/one", "profile=demo",
+                          "account_id=demo-1", "scope=scoped", "proxy=true")
+        self.screen("Duration")
+        entries=json.loads(self.rex("do",*self.tab,"infisical_managed","--json"))["records"]
+        self.assertEqual(entries[0]["block"],tab["block_id"])
+        self.assertTrue(entries[0]["proxy"])
+        self.assertNotIn("demo/one",str(entries))
+        self.rex("send-key",*self.tab,"ctrl+c")
+        self.screen("Cancelled")
 
     def test_invalid_port(self):
         with self.assertRaisesRegex(AssertionError, "65535"):

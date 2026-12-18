@@ -5,9 +5,10 @@ local fields = {
   path = "string?", duration = "string?", profile = "string?", org = "string?",
   target = "string?", port = "number?", proxy = "boolean?", workspace = "boolean?",
   client = "string?", account_id = "string?", fresh = "boolean?",
-  lookup = "boolean?", reviewed = "boolean?", reason = "string?",
+  scope = "string?", helper = "string?", lookup = "boolean?", reviewed = "boolean?", reason = "string?",
 }
-local clients = { psql = true, ["redis-cli"] = true, mongosh = true }
+local helpers = { aws = true, gcloud = true, kubectl = true, k9s = true }
+local clients = { RDP = true, mysql = true, psql = true, ["redis-cli"] = true, mongosh = true }
 
 local function validate(options)
   for key, value in pairs(options) do
@@ -29,8 +30,11 @@ local function validate(options)
   if options.path then
     assert(not options.path:match("^%-"), "Expected a PAM account path, not a flag")
   end
+  if options.helper then
+    assert(helpers[options.helper] and options.path and not options.client and not options.workspace, "Invalid helper")
+  end
   if options.client then
-    assert(clients[options.client], "Expected psql, redis-cli or mongosh")
+    assert(clients[options.client], "Expected psql, redis-cli mongosh or mysql")
     assert(options.path and not options.workspace, "A database client needs a path and replaces the shell")
   end
 end
@@ -51,8 +55,8 @@ end
 local function pane_key(session, options)
   if not (session and options.profile and options.path and options.account_id) then return end
   return rex.json.encode({session, options.profile, options.org or "", options.account_id,
-    options.path, options.target or "", options.port or 0, (not options.reviewed and options.duration) or "",
-    options.client or (options.workspace and "shell") or (options.proxy and "proxy") or "access"})
+    options.scope or "", options.path, options.target or "", options.port or 0, (not options.reviewed and options.duration) or "",
+    options.helper or options.client or (options.workspace and "shell") or (options.proxy and "proxy") or "access"})
 end
 
 local function live(session, id)
@@ -74,6 +78,27 @@ local function resume(session, key)
   end
   recent[key] = nil
 end
+
+-- Keep previous launches too: a fresh connection must not orphan an older proxy.
+-- Return routing identifiers only, never command lines or reasons.
+local managed = {}
+rex.action{
+  name = "infisical_managed", title = "Infisical · Managed panes", args = {},
+  run = function(ctx)
+    local records = {}
+    for i = #managed, 1, -1 do
+      local item = managed[i]
+      if item.session == ctx.session_id then
+        if live(item.session, item.block) then
+          table.insert(records, item)
+        else
+          table.remove(managed, i)
+        end
+      end
+    end
+    return { records = records }
+  end,
+}
 
 local function open_tab(ctx, options, name, view)
   validate(options)
@@ -98,6 +123,9 @@ local function open_tab(ctx, options, name, view)
   if options.reviewed then
     table.insert(command, 5, "--reviewed")
     if options.reason then table.insert(command, "--reason=" .. options.reason) end
+  end
+  if options.helper then
+    table.insert(command, 5, "--helper=" .. options.helper)
   end
   local browser = view and view ~= "--environment"
   if browser then
@@ -159,6 +187,11 @@ local function open_tab(ctx, options, name, view)
   }
   key = match_key(session_id)
   if key then remember(key, tab) end
+  if options.account_id and options.scope then
+    table.insert(managed, { session = session_id, block = tab.block_id, account = options.account_id,
+      scope = options.scope, proxy = not not proxy, client = tab.client_block_id })
+    if #managed > 128 then table.remove(managed, 1) end
+  end
   return tab
 end
 
@@ -219,8 +252,8 @@ end
 
 view_action("infisical_pam_favorites", "Infisical PAM · Favorites",
   "Browse starred accounts in the current profile", "Favorites", "--favorites")
-view_action("infisical_pam_requests", "Infisical PAM · My pending requests",
-  "Check accounts with pending session approval", "Pending requests", "--requests")
+view_action("infisical_pam_requests", "Infisical PAM · My access requests",
+  "Check access decisions and granted accounts", "Access requests", "--requests")
 view_action("infisical_environment", "Infisical · Environment shell…",
   "Choose a linked project and confirm before starting a shell", "Environment", "--environment")
 

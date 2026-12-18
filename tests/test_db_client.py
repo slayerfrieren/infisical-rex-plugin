@@ -78,3 +78,66 @@ class ClientTests(unittest.TestCase):
                              "INFISICAL_TOKEN": "fake", "TERM": "xterm"}, clear=True)
     def test_environment(self):
         self.assertEqual(db.environment(), {"TERM": "xterm", "PGPASSFILE": os.devnull})
+
+
+class WorkspaceTests(unittest.TestCase):
+    def test_scoped_workspace(self):
+        from pathlib import Path
+        import workspace
+        with patch.dict(os.environ, {"AWS_ACCESS_KEY_ID":"ignore","INFISICAL_TOKEN":"ignore",
+                                     "GOOGLE_APPLICATION_CREDENTIALS":"ignore","KUBECONFIG":"ignore"}):
+            for tool in ("aws","kubectl","k9s","gcloud"):
+                settings,client,ready=workspace.setup(tool,"demo/example",Path("/test"))
+                self.assertTrue(all(v.startswith("/test/") for v in settings.values()))
+                self.assertIn("/test/",str(ready))
+                self.assertNotIn("ignore",client.values())
+                if tool=="aws":
+                    self.assertEqual(client["AWS_PROFILE"],"infisical-pam/demo/example")
+        self.assertIn("--no-defaults",db.command("mysql","127.0.0.1:1234"))
+        with self.assertRaises(SystemExit):
+            workspace.setup("bash","demo/example",Path("/test"))
+
+    @patch("rex_tabs.rex")
+    def test_stop_requires_same_infisical_child(self,rex):
+        import rex_tabs
+        for name,pid in (("bash",42),("infisical",45)):
+            rex.return_value={"child":{"name":name,"pid":pid}}
+            with self.assertRaises(accounts.CatalogError):
+                rex_tabs.stop_proxy("s","p",42)
+        self.assertTrue(all(x.args[0]=="block" for x in rex.call_args_list))
+        rex.return_value={"child":{"pid":42,"name":"infisical"}}
+        rex_tabs.stop_proxy("s","p",42)
+        rex.assert_called_with("send-key","-s","s","-b","p","ctrl+c")
+
+    def test_rdp_handoff_only_exact_local_file(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path=root/"infisical-rdp-example.rdp"
+            path.write_text("full address:s:127.0.0.1:5000\r\nusername:s:test\r\nauthentication level:i:0\r\n")
+            self.assertEqual(db.rdp_file(root,"127.0.0.1:5000",0),path)
+            self.assertIsNone(db.rdp_file(root,"127.0.0.1:5001",0))
+            self.assertIsNone(db.rdp_file(root,"127.0.0.1:5000",path.stat().st_mtime+10))
+            path.write_text(path.read_text()+"additional setting\n")
+            self.assertIsNone(db.rdp_file(root,"127.0.0.1:5000",0))
+
+    def test_kubernetes_client_cleanup(self):
+        import tempfile
+        from pathlib import Path
+        import subprocess
+        import sys
+        import workspace
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            helper=root/"infisical"
+            client=root/"k9s"
+            helper.write_text('#!/bin/bash\necho fake > "$KUBECONFIG"\nexec /bin/sleep 20\n')
+            client.write_text('#!/bin/bash\necho "$KUBECONFIG"\n')
+            for executable in (helper,client):
+                executable.chmod(0o700)
+            p=subprocess.run([sys.executable, "-I", workspace.__file__,"k9s","test/cluster"],
+                             env={"PATH":tmp},timeout=6,check=True,text=True,capture_output=True)
+            path=Path(p.stdout.splitlines()[-1])
+            self.assertEqual(path.name,"kubeconfig")
+            self.assertFalse(path.parent.exists())

@@ -25,7 +25,7 @@ def endpoint(report, pid):
     return f"{host}:{port}" if host and type(port) is int and 0 < port <= 65535 else ""
 
 
-def describe(session, block):
+def describe(session, block, details=None):
     def call(method):
         return rex("block", "call", "-s", session, "-b", block, method)
 
@@ -38,7 +38,9 @@ def describe(session, block):
             address = endpoint(call("ports"), child.get("pid"))
         except accounts.CatalogError:  # Older Rex builds have no ports method.
             address = ""
-        return "Running", address
+        if details is not None:
+            details["pid"] = child.get("pid")
+        return ("Listening" if address else "Running"), address
     records = call("program_status").get("records") or []
     if any(r.get("app") == "infisical" and r.get("state") == "blocked" for r in records):
         return "Prompt", ""
@@ -55,15 +57,25 @@ def listing(session):
                     continue
                 bid = block["block_id"]
                 try:
-                    state, address = describe(session, bid)
+                    details = {}
+                    state, address = describe(session, bid, details)
                 except accounts.CatalogError:
                     continue  # Closed while we were reading the layout.
                 title = accounts.clean(window["label"]).removeprefix("PAM · ")
                 rows.append({"path": title, "type": block["label"], "status": state,
-                             "endpoint": address, "id": bid})
+                             "endpoint": address, "id": bid, **details})
     return rows
 
 
 def focus(session, block):
     # Use the full ID so identical labels and renamed tabs are unambiguous.
     rex("focus", "-s", session, block)
+
+
+def stop_proxy(session, block, pid):
+    proc = rex("block", "call", "-s", session, "-b", block, "process")
+    child = proc.get("child") or {}
+    if (proc.get("last_exit") is not None or child.get("name") != "infisical"
+            or not pid or child.get("pid") != pid):
+        raise accounts.CatalogError("Proxy changed. Refresh Sessions.")
+    rex("send-key", "-s", session, "-b", block, "ctrl+c")

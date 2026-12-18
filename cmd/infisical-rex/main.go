@@ -16,6 +16,9 @@ import (
 )
 
 type row struct {
+	Pane, Decision, RequestedAt                                                      string
+	PID, Active                                                                      int
+	Managed                                                                          bool
 	ID, Path, Type, Status, Checks, Template, Description, Expiry, Blocked, Endpoint string
 	Maximum                                                                          int
 	AccountID, Started                                                               string
@@ -25,11 +28,20 @@ type row struct {
 }
 
 type browserState struct {
+	Types                         []string
+	Recent                        bool
 	Page                          page
 	ID, Query, Kind, Folder, Mode string
 }
 
 type request struct {
+	Identity  string        `json:"identity,omitempty"`
+	Org       string        `json:"org,omitempty"`
+	Target    string        `json:"target,omitempty"`
+	History   bool          `json:"history,omitempty"`
+	Activity  bool          `json:"activity,omitempty"`
+	PID       int           `json:"pid,omitempty"`
+	Seconds   int64         `json:"seconds,omitempty"`
 	Status    string        `json:"status,omitempty"`
 	Checks    string        `json:"checks,omitempty"`
 	Maximum   int           `json:"maximum,omitempty"`
@@ -50,6 +62,10 @@ type request struct {
 }
 
 type response struct {
+	UnsupportedCockroach             bool
+	Installed                        []string
+	Active                           []row
+	Identity, Pane                   string
 	State                            *browserState
 	Warning                          string
 	Profile, Caption, Session, Error string
@@ -68,11 +84,17 @@ func bridge(ctx context.Context, file string) backend {
 	return func(req request) response {
 		deadline, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
+		if req.Op == "focus" {
+			return focusPane(deadline, req)
+		}
 		input, _ := json.Marshal(req)
 		cmd := exec.CommandContext(deadline, "python3", "-I", "-B", file, "--bridge")
 		cmd.Stdin = bytes.NewReader(input)
 		out, err := cmd.Output()
 		var data response
+		if deadline.Err() != nil {
+			return response{Error: "Operation timed out. Check Requests and Rex before retrying."}
+		}
 		if err != nil || json.Unmarshal(out, &data) != nil {
 			return response{Error: "Operation failed. Check Rex before retrying."}
 		}
@@ -105,6 +127,7 @@ func run() error {
 		defer fmt.Print(status("clear"))
 	}
 	browser := newModel(view, service, demo)
+	browser.readHistory()
 	browser.popup = os.Args[1] == "--popup"
 	_, err = tea.NewProgram(browser).Run()
 	if err == nil && browser.popup && !demo {

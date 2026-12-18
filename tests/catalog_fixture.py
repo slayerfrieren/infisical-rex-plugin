@@ -7,14 +7,14 @@ import accounts
 import tui as browser
 
 
-def fixture(flags, *, sessions=False):
+def fixture(flags, *, sessions=False, dashboard=None, approval=None):
     if sessions:
         return "sandbox", "sandbox / Testing", []
     return "sandbox", "sandbox / Testing", [accounts.account(row) for row in [
         dict(name="bastion", folderName="demo", accountType="ssh", canLaunch=True,
              templateName="Linux", description="Staging host", requireMfa=True),
         dict(name="db", folderName="demo", accountType="postgres", canLaunch=True,
-             templateName="PostgreSQL", maxAccessDurationSeconds=1800, requiresApproval=True, requireReason=True),
+             templateName="PostgreSQL", maxAccessDurationSeconds=1800, requiresApproval=False, requireReason=True),
         dict(name="locked", folderName="demo", accountType="mysql", canLaunch=False, accessStatus="pending"),
     ]]
 

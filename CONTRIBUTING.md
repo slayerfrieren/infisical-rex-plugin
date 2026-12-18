@@ -25,7 +25,7 @@ The integration suite starts an isolated Rex server using a temporary socket and
 - `quick.lua` handles native picker requests and floating overlays.
 - `cmd/infisical-rex` contains the Bubble Tea browser and offline demo. Run `bin/infisical-rex --demo` after building.
 - `browser.py` dispatches to Go, serves the private JSON bridge and provides the curses fallback. `accounts.py` reads the catalog, `favorites.py` stores local stars and `rex_tabs.py` reads Rex pane metadata.
-- `db_client.py` resolves the adjacent proxy and starts a supported database client.
+- `db_client.py` resolves the adjacent proxy and starts a supported database or RDP client. `workspace.py` manages scoped cloud and Kubernetes helpers.
 - `pam.sh` and `environment.sh` hand off to the CLI after the user reviews the scope.
 
 Cover changes with fictional fixtures. Preserve Ctrl+C and Escape behavior and test arguments containing spaces. Avoid logging CLI output, reading terminal contents in production or passing credentials through Rex. In the pull request, describe what you tested, which Rex versions you used and whether the change affects configuration or local storage.

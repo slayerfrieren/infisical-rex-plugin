@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"os"
 	"slices"
 	"strings"
@@ -26,6 +27,13 @@ var titles = []string{"Accounts", "Sessions", "Requests", "Favorites", "Quick co
 var basicModes = []string{"Connect", "Proxy + Shell", "Proxy"}
 
 type model struct {
+	profile, org, historyFile, modeID          string
+	history                                    []preference
+	recent                                     bool
+	types                                      []string
+	choice                                     *picker
+	warned                                     map[string]bool
+	reload                                     *browserState
 	graphics                                   bool
 	mark                                       halftone
 	sweep                                      float64
@@ -58,6 +66,7 @@ func newModel(p page, service backend, demo bool) *model {
 func status(state string) string { return "\033]7501;state=" + state + ":app=infisical\033\\" }
 
 func (m *model) start(req request) tea.Cmd {
+	req = m.scoped(req)
 	m.generation++
 	m.busy = req.Op
 	service := m.service
@@ -103,8 +112,19 @@ func (m *model) done(r result) tea.Cmd {
 		m.setData(r.data)
 		m.nextRefresh = time.Now().Add(30 * time.Second)
 		switch {
+		case m.reload != nil:
+			saved := m.reload
+			m.reload = nil
+			if m.query == "" && r.data.Error == "" {
+				m.restoreSelection(saved)
+			} else {
+				m.filter()
+			}
 		case r.req.Restore:
 			m.restore(r.data.State)
+			if m.page == requests {
+				m.nextRefresh = time.Time{}
+			}
 		case !m.overlay && r.data.Error == "":
 			m.resumePage()
 		default:
@@ -114,6 +134,31 @@ func (m *model) done(r result) tea.Cmd {
 	m.busy = ""
 	if m.notice == "" {
 		switch r.req.Op {
+		case "stop":
+			m.notice = "Stop sent · refresh Sessions to verify"
+			m.nextRefresh = m.now.Add(time.Second)
+		case "request":
+			if m.page == sessions {
+				// A reconnect may require a new approval. Replace session rows
+				// with a fresh catalog before showing the submitted account.
+				m.contexts[requests] = &browserState{Page: requests, ID: r.req.ID}
+				return m.changePage(requests)
+			}
+			m.notice = "Request submitted · waiting for a decision"
+			for i := range m.data.Rows {
+				if m.data.Rows[i].ID == r.req.ID {
+					m.data.Rows[i].Pending = true
+					m.data.Rows[i].Status = "Pending"
+				}
+			}
+			m.nextRefresh = m.now.Add(time.Second)
+			if !m.overlay && m.page != requests {
+				m.contexts[m.page] = m.currentState()
+				m.page = requests
+				m.clear()
+				m.filter()
+				m.selectID(r.req.ID)
+			}
 		case "star":
 			for i := range m.data.Rows {
 				if m.data.Rows[i].ID == r.req.ID {
@@ -121,13 +166,15 @@ func (m *model) done(r result) tea.Cmd {
 				}
 			}
 		case "reconnect":
-			if len(r.data.Rows) != 1 || r.data.Rows[0].Blocked != "" {
+			if len(r.data.Rows) != 1 || r.data.Rows[0].Blocked != "" || r.data.Rows[0].Pending {
 				m.notice = "Account unavailable. Refresh Sessions."
 				break
 			}
 			account := r.data.Rows[0]
 			mode := "Connect"
-			if account.Database {
+			if pref := m.preferred(account, r.data.Installed); pref != "" {
+				mode = pref
+			} else if account.Database {
 				mode = "Proxy + Shell"
 			}
 			m.review(account, request{ID: account.ID, Profile: r.data.Profile, Caption: r.data.Caption, Path: account.Path, Type: account.Type, Mode: mode, Fresh: true})
@@ -135,6 +182,14 @@ func (m *model) done(r result) tea.Cmd {
 			if r.req.Op == "lookup" && !r.data.Reused {
 				m.review(m.selected(), r.req)
 				break
+			}
+			if r.req.Op != "focus" {
+				m.remember(r.req)
+				for i := range m.data.Rows {
+					if m.data.Rows[i].ID == r.req.ID {
+						m.data.Rows[i].Pane = r.data.Pane
+					}
+				}
 			}
 			if m.overlay || m.popup {
 				return tea.Quit
@@ -167,11 +222,12 @@ func folderOf(r row) string {
 }
 
 func (m *model) included(r row) bool {
-	return (m.page != favorites || r.Star) && (m.page != requests || r.Pending)
+	return (!m.recent || m.pref(r.ID).At != 0) && (m.page != favorites || r.Star) && (m.page != requests || decision(r, m.now) != "")
 }
 
 func (m *model) filter() {
 	m.visible = m.visible[:0]
+	var fuzzy []int
 	m.total = 0
 	terms := strings.Fields(strings.ToLower(m.query))
 	for i, r := range m.data.Rows {
@@ -179,10 +235,18 @@ func (m *model) filter() {
 			continue
 		}
 		m.total++
-		if (m.kind != "" && r.Type != m.kind) || (m.folder != "" && folderOf(r) != m.folder) || !r.matches(terms, nil) {
+		if (len(m.types) > 0 && !slices.Contains(m.types, r.Type)) || (m.kind != "" && r.Type != m.kind) || (m.folder != "" && folderOf(r) != m.folder) {
 			continue
 		}
-		m.visible = append(m.visible, i)
+		if r.matches(terms, nil) {
+			m.visible = append(m.visible, i)
+		} else if r.fuzzy(terms) {
+			fuzzy = append(fuzzy, i)
+		}
+	}
+	m.visible = append(m.visible, fuzzy...)
+	if m.recent {
+		slices.SortStableFunc(m.visible, func(i, j int) int { return cmp.Compare(m.pref(m.data.Rows[j].ID).At, m.pref(m.data.Rows[i].ID).At) })
 	}
 	m.cursor = max(0, min(m.cursor, len(m.visible)-1))
 	m.scrollToCursor()
@@ -207,6 +271,9 @@ func (m *model) changePage(target page) tea.Cmd {
 		return m.transition(m.load())
 	}
 	m.resumePage()
+	if target == requests {
+		m.nextRefresh = time.Time{}
+	}
 	return m.transition(nil)
 }
 
@@ -241,7 +308,14 @@ func (m *model) modes() ([]string, int) {
 	if len(modes) == 0 {
 		modes = basicModes
 	}
-	i := slices.Index(modes, m.mode)
+	mode := m.mode
+	if m.modeID != "" && m.modeID != r.ID {
+		mode = ""
+	}
+	if mode == "" && m.page != quick && !m.manual {
+		mode = m.preferred(r, m.data.Installed)
+	}
+	i := slices.Index(modes, mode)
 	if i < 0 {
 		i = 0
 		if m.page == quick && r.Database && len(modes) > 1 {
@@ -253,7 +327,11 @@ func (m *model) modes() ([]string, int) {
 
 func (m *model) activate(fresh bool) tea.Cmd {
 	r := m.selected()
-	if m.page == requests || (!m.manual && (r.ID == "" || r.Blocked != "")) {
+	if r.Status == "Granted" && decision(r, m.now) == "Expired" {
+		m.notice = "Grant expired · refresh before requesting access"
+		return nil
+	}
+	if (m.page == requests && !m.requestReady(r)) || (r.Pending && !m.manual) || (!m.manual && (r.ID == "" || r.Blocked != "")) {
 		return nil
 	}
 	if m.page == sessions {
@@ -279,10 +357,14 @@ func (m *model) activate(fresh bool) tea.Cmd {
 	}
 	choices, i := m.modes()
 	req := request{Op: "open", ID: r.ID, Type: r.Type, Profile: m.data.Profile, Caption: m.data.Caption, Path: r.Path, Mode: choices[i], Fresh: fresh}
+	if r.Type == "cockroachdb" && r.Status != "Approval" && m.data.UnsupportedCockroach {
+		m.notice = "CockroachDB needs a compatible CLI (unsupported in 0.44.13)"
+		return nil
+	}
 	if m.page == quick || m.manual {
 		return m.start(req)
 	}
-	if fresh || m.demo {
+	if fresh || m.demo || r.Status == "Approval" || r.Type == "windows-ad" {
 		m.review(r, req)
 		return nil
 	}
@@ -293,6 +375,9 @@ func (m *model) activate(fresh bool) tea.Cmd {
 func (m *model) clear() {
 	m.query, m.kind, m.folder, m.mode = "", "", "", ""
 	m.manual = false
+	m.modeID = ""
+	m.types = nil
+	m.recent = false
 	m.cursor = 0
 }
 
@@ -324,6 +409,9 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 	if m.tooSmall() {
 		return nil
 	}
+	if m.choice != nil {
+		return m.pickKey(key, text)
+	}
 	if m.form != nil {
 		return m.formKey(key, text)
 	}
@@ -354,10 +442,45 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 	m.notice = ""
 	editable := m.page != sessions && m.page != requests
 	switch key {
+	case "ctrl+b":
+		if !m.manual && !m.overlay {
+			m.chooseFilters()
+		}
+		return nil
+	case "ctrl+o":
+		if !m.overlay {
+			m.chooseScope()
+		}
+		return nil
+	case "ctrl+l":
+		if !m.demo && !m.overlay {
+			m.choice = &picker{title: "Sign in with Infisical", action: "login"}
+		}
+		return nil
+	case "ctrl+y":
+		if editable && !m.overlay && !m.manual {
+			m.recent = !m.recent
+		}
+	case "ctrl+j":
+		if r := m.selected(); r.Pane != "" {
+			return m.start(request{Op: "focus", ID: r.Pane, Path: r.Path})
+		}
+		return nil
+	case "ctrl+w":
+		if r := m.selected(); m.page == sessions && r.Managed && r.PID > 0 {
+			m.choice = &picker{title: "Stop local proxy", action: "stop", target: r}
+		}
+		return nil
+	case "ctrl+e":
+		if r := m.selected(); m.page == sessions && !r.Remote && r.Endpoint != "" {
+			m.notice = "Copy requested · " + r.Endpoint
+			return tea.SetClipboard(r.Endpoint)
+		}
+		return nil
 	case "esc":
 		if m.query != "" {
 			m.query = ""
-		} else if m.manual || m.kind != "" || m.folder != "" {
+		} else if m.manual || m.kind != "" || m.folder != "" || m.recent || len(m.types) > 0 {
 			m.clear()
 		} else {
 			return tea.Quit
@@ -379,10 +502,10 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 		}
 		return m.changePage(page((int(m.page) + step + int(quick)) % int(quick)))
 	case "ctrl+r":
-		m.clear()
-		if !m.overlay {
-			m.contexts[m.page] = nil
+		if !m.manual {
+			m.reload = m.currentState()
 		}
+		m.clear()
 		return m.load()
 	case "ctrl+p":
 		if !editable {
@@ -398,6 +521,7 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 		}
 	case "ctrl+t":
 		if !m.manual {
+			m.types = nil
 			m.kind = m.nextFilter(m.kind, func(r row) string { return r.Type })
 		}
 	case "ctrl+g":
@@ -405,9 +529,10 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 			m.folder = m.nextFilter(m.folder, folderOf)
 		}
 	case "tab":
-		if editable {
+		if editable || m.page == requests && m.requestReady(m.selected()) {
 			choices, i := m.modes()
 			m.mode = choices[(i+1)%len(choices)]
+			m.modeID = m.selected().ID
 		}
 		return nil
 	case "up", "down", "pgup", "pgdown", "home", "end":
@@ -457,14 +582,22 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case clockTick:
 		return m, m.onTick(time.Time(msg))
 	case refreshed:
+		prev := m.data
 		m.applyRefresh(msg)
+		return m, m.alerts(prev)
+	case loginFinished:
+		if msg.err != nil {
+			m.notice = "Sign-in cancelled or failed"
+			return m, nil
+		}
+		return m, m.shortcut("ctrl+r", "")
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.scrollToCursor()
 	case tea.MouseClickMsg:
 		return m, m.click(msg)
 	case tea.MouseWheelMsg:
-		if m.form == nil && m.busy == "" && !m.help && !m.manual && !m.tooSmall() {
+		if m.choice == nil && m.form == nil && m.busy == "" && !m.help && !m.manual && !m.tooSmall() {
 			switch msg.Button {
 			case tea.MouseWheelUp:
 				return m, m.shortcut("up", "")
@@ -475,6 +608,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
 	case tea.PasteMsg:
+		if m.choice != nil {
+			return m, m.pickKey("", printable(msg.Content))
+		}
 		if m.form != nil {
 			m.form.edit(msg.Content)
 			return m, nil

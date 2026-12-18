@@ -43,7 +43,7 @@ func TestPopupMouseLaunch(t *testing.T) {
 		t.Fatal("missing launch")
 	}
 	r := cmd().(result)
-	if r.req.ID != "b" || r.req.Mode != "Proxy + Shell" || r.req.Duration != "15m" {
+	if r.req.Op != "request" || r.req.Seconds != 900 || r.req.ID != "b" || r.req.Mode != "Proxy + Shell" || r.req.Duration != "15m" {
 		t.Fatal(r.req)
 	}
 	if m.click(tea.MouseClickMsg{X: 3, Y: m.height - 2, Button: tea.MouseLeft}) != nil {
@@ -52,8 +52,8 @@ func TestPopupMouseLaunch(t *testing.T) {
 	if m.done(result{r.req, response{Error: "failed"}}) != nil {
 		t.Fatal("failed launch closed popup")
 	}
-	if m.done(r) == nil {
-		t.Fatal("successful launch should close popup")
+	if m.done(r) != nil || !m.selected().Pending {
+		t.Fatal("request should stay open and show pending")
 	}
 }
 

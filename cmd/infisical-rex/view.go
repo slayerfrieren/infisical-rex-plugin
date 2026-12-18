@@ -26,13 +26,13 @@ var (
 
 func statusStyle(status string) lipgloss.Style {
 	switch status {
-	case "Direct", "Granted", "Active", "Running":
+	case "Direct", "Granted", "Active", "Running", "Listening", "Approved":
 		return accent
 	case "Approval", "Prompt":
 		return warning.Bold(true)
 	case "Pending":
 		return emphasis
-	case "Unavailable", "Expired":
+	case "Unavailable", "Expired", "Denied", "Revoked":
 		return danger.Bold(true)
 	default:
 		return text
@@ -60,7 +60,11 @@ func (m *model) details(label string) []string {
 	}
 	name := heading.Render(printable(r.Path))
 	kind := resource.Render(label)
-	state := statusStyle(r.Status).Render(printable(r.Status))
+	status := r.Status
+	if m.page == requests {
+		status = decision(r, m.now)
+	}
+	state := statusStyle(status).Render(printable(status))
 	field := func(label, value string) string {
 		return text.Render(cell(label, 9)) + value
 	}
@@ -93,6 +97,15 @@ func (m *model) details(label string) []string {
 		return []string{kind + " · " + name, info}
 	}
 	detail := []string{name, kind + "  " + printable(r.Template), "", field("Access", state), field("Checks", checks)}
+	if r.Pane != "" {
+		detail = append(detail, field("Rex", "Open · Ctrl+J focus"))
+	}
+	if r.Active > 0 {
+		detail = append(detail, field("Sessions", fmt.Sprint(r.Active)+" active"))
+	}
+	if m.page == requests && r.RequestedAt != "" {
+		detail = append(detail, field("Requested", localStamp(r.RequestedAt)))
+	}
 	if r.Maximum > 0 {
 		detail = append(detail, field("Limit", fmt.Sprintf("%d min", r.Maximum/60)))
 	}
@@ -175,6 +188,18 @@ func (m *model) table(width int, icons *iconList) []string {
 			r := m.data.Rows[m.visible[i]]
 			name, folder := cols.account(r, m.page)
 			kind, status := "", r.Status
+			if m.page == requests {
+				status = decision(r, m.now)
+			}
+			if status == "Granted" && decision(r, m.now) == "Expired" {
+				status = "Expired"
+			}
+			if status == "Granted" && r.Expiry != "" {
+				status = "✓ " + remaining(r.Expiry, m.now)
+			}
+			if r.Pane != "" || r.Active > 0 {
+				name = "● " + name
+			}
 			if cols.kind > 0 {
 				kind = icons.label(r.Type, leftMargin+cols.name+cols.folder, firstRow+i-start)
 			}
@@ -185,6 +210,9 @@ func (m *model) table(width int, icons *iconList) []string {
 				status = remaining(r.Expiry, m.now)
 			}
 			tone := statusStyle(r.Status)
+			if m.page == requests {
+				tone = statusStyle(decision(r, m.now))
+			}
 			if r.Remote && (status == "Expired" || status == "Unknown") {
 				tone = statusStyle(status)
 			}
@@ -199,7 +227,9 @@ func (m *model) table(width int, icons *iconList) []string {
 			line += primary.Render(column(kind, cols.kind)) + tone.Bold(i == m.cursor).Render(cell(status, cols.access))
 		} else if i == 0 && m.busy == "" {
 			empty := "No matches"
-			if m.manual {
+			if m.recent {
+				empty = "No recent matches · Ctrl+Y to return"
+			} else if m.manual {
 				empty = "Enter a folder/account path."
 			} else if m.query == "" && m.kind == "" && m.folder == "" {
 				switch m.page {
@@ -262,16 +292,14 @@ func (m *model) table(width int, icons *iconList) []string {
 
 func (m *model) action() string {
 	if m.busy != "" {
-		label := map[string]string{"catalog": "Loading accounts", "panes": "Checking Rex panes", "star": "Saving favorite", "open": "Opening tab", "focus": "Focusing pane", "lookup": "Checking open tabs", "reconnect": "Checking account access"}[m.busy]
+		label := map[string]string{"stop": "Stopping proxy", "request": "Submitting request", "catalog": "Loading accounts", "panes": "Checking Rex panes", "star": "Saving favorite", "open": "Opening tab", "focus": "Focusing pane", "lookup": "Checking open tabs", "reconnect": "Checking account access"}[m.busy]
 		if m.motion && !m.showLogo() {
 			label = m.spinner.View() + "  " + label
 		}
 		return heading.Render(label + "…")
 	}
-	if m.notice != "" {
-		return warning.Render(printable(m.notice))
-	}
-	if m.page == requests {
+
+	if (m.page == requests && !m.requestReady(m.selected())) || m.selected().Pending {
 		return warning.Render("Read only   Ctrl+R to refresh")
 	}
 	if m.page == sessions {
@@ -281,7 +309,14 @@ func (m *model) action() string {
 		if m.selected().Remote {
 			return accent.Render(m.button() + "  Enter   Review new access")
 		}
-		return accent.Render(m.button() + "  Enter   Focus pane")
+		hint := ""
+		if m.selected().Endpoint != "" {
+			hint += "  ^E Copy"
+		}
+		if m.selected().Managed && m.selected().PID > 0 {
+			hint += "  ^W Stop"
+		}
+		return accent.Render(m.button() + "  Enter   Focus pane" + hint)
 	}
 	if m.selected().Blocked != "" {
 		return danger.Bold(true).Render("Unavailable for launch")
@@ -290,7 +325,11 @@ func (m *model) action() string {
 		return text.Render("Ctrl+R Refresh   Ctrl+P Path")
 	}
 	choices, i := m.modes()
-	return accent.Render(m.button() + "  Enter   " + choices[i])
+	hint := ""
+	if m.selected().Pane != "" {
+		hint = "   ^J Focus"
+	}
+	return accent.Render(m.button() + "  Enter   " + choices[i] + hint)
 }
 
 func (m *model) View() tea.View {
@@ -307,7 +346,9 @@ func (m *model) View() tea.View {
 	pad := max(1, width-lipgloss.Width(header)-lipgloss.Width(caption)-5)
 	nav, _ := m.navigation(-1)
 	lines := []string{header + strings.Repeat(" ", pad) + emphasis.Render(caption) + text.Render("  [x]"), nav}
-	if m.form != nil {
+	if m.choice != nil {
+		lines = m.pickerView(width)
+	} else if m.form != nil {
 		lines = m.formView(width, icons)
 	} else if m.help {
 		lines = append(lines, "", accent.Render("Keyboard shortcuts"),
@@ -318,7 +359,12 @@ func (m *model) View() tea.View {
 			"Ctrl+F    Toggle star      Ctrl+P       Manual path",
 			"Tab       Change mode      Ctrl+N       New connection",
 			"Enter     Open or focus    Esc          Back",
-			"Requests are read only. Press ? to return.")
+			"Ctrl+B   Folder & multi-type filters",
+			"Ctrl+Y   Recent launches   Ctrl+J Focus",
+			"Ctrl+O   Profile / org     Ctrl+L Login",
+			"Ctrl+E   Copy listener     Ctrl+W Stop proxy",
+			"Requests · Enter reviews a current grant",
+			"● Open pane or active session  ✓ Grant left")
 	} else {
 		label := "Search"
 		if m.manual {
@@ -330,6 +376,12 @@ func (m *model) View() tea.View {
 			tail = ansi.TruncateLeft(tail, cut, "…")
 		}
 		filters := strings.TrimSpace(m.kind + " " + m.folder)
+		if len(m.types) > 0 {
+			filters = strings.Join(m.types, ", ") + " " + filters
+		}
+		if m.recent {
+			filters = "Recent  " + filters
+		}
 		if filters != "" {
 			filters = "  ·  " + printable(filters)
 		}
@@ -342,10 +394,13 @@ func (m *model) View() tea.View {
 			summary = m.sessionSummary()
 		}
 		if m.page == requests && !m.loading() {
-			summary = "Pending approvals   ·   Auto-refresh 30s"
+			summary = "Latest request per account · auto-refresh 30s"
 		}
 		if m.data.Warning != "" {
-			summary = printable(m.data.Warning)
+			summary = warning.Render(printable(m.data.Warning))
+		}
+		if m.notice != "" {
+			summary = warning.Render(printable(m.notice))
 		}
 		action := m.action()
 		if m.loading() {
@@ -354,7 +409,7 @@ func (m *model) View() tea.View {
 				action = ""
 			}
 		}
-		lines = append(lines, text.Render(summary), action, text.Render(hints))
+		lines = append(lines, summary, action, text.Render(hints))
 	}
 	if m.tooSmall() {
 		lines = []string{"Enlarge pane · Esc to exit"}

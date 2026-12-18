@@ -9,15 +9,20 @@ import (
 
 // Each page keeps just its navigation while the browser stays open.
 func (m *model) currentState() *browserState {
-	return &browserState{Page: m.page, ID: m.selected().ID, Query: m.query, Kind: m.kind, Folder: m.folder, Mode: m.mode}
+	mode := m.mode
+	if m.modeID != "" && m.modeID != m.selected().ID {
+		mode = ""
+	}
+	return &browserState{Types: m.types, Recent: m.recent, Page: m.page, ID: m.selected().ID, Query: m.query, Kind: m.kind, Folder: m.folder, Mode: mode}
 }
 
 func (m *model) setData(data response) {
 	// A local-only pane listing has no Infisical identity.
 	if data.Profile != "" {
-		scope := data.Profile + "\x00" + data.Caption
+		scope := data.Profile + "\x00" + data.Caption + "\x00" + data.Identity
 		if m.scope != "" && m.scope != scope {
 			m.contexts = [quick]*browserState{}
+			m.reload = nil
 			if !m.loading() {
 				m.clear()
 			}
@@ -43,7 +48,7 @@ func (m *model) snapshot() *request {
 	if m.manual || m.page == sessions || m.data.Profile == "" || m.loading() || len(m.query) > 512 {
 		return nil
 	}
-	return &request{Op: "save", Profile: m.data.Profile, Caption: m.data.Caption, State: m.currentState()}
+	return &request{Op: "save", Identity: m.data.Identity, Profile: m.data.Profile, Caption: m.data.Caption, State: m.currentState()}
 }
 
 func (m *model) restore(state *browserState) {
@@ -56,6 +61,8 @@ func (m *model) restore(state *browserState) {
 
 func (m *model) restoreSelection(state *browserState) {
 	m.page = state.Page
+	m.modeID = state.ID
+	m.types, m.recent = state.Types, state.Recent
 	m.query, m.kind, m.folder, m.mode = printable(state.Query), printable(state.Kind), printable(state.Folder), state.Mode
 	m.filter()
 	m.selectID(state.ID)
@@ -95,29 +102,31 @@ func tick() tea.Cmd { return tea.Tick(time.Second, func(t time.Time) tea.Msg { r
 // stale response if navigation, a review or an explicit reload intervened.
 func (m *model) onTick(now time.Time) tea.Cmd {
 	m.now = now
-	if (m.page != sessions && m.page != requests) || m.overlay || m.form != nil || m.help || m.busy != "" ||
+	alert := m.expiryAlert()
+	if m.choice != nil || m.overlay || m.manual || m.form != nil || m.help || m.busy != "" ||
 		m.refreshing || now.Before(m.nextRefresh) {
-		return tick()
+		return tea.Batch(tick(), alert)
 	}
 	req := request{Op: "catalog"}
 	if m.page == sessions {
 		req.Op = "panes"
 		req.Dashboard = true
 	}
+	req = m.scoped(req)
 	m.refreshing = true
 	service, generation := m.service, m.generation
-	return tea.Batch(tick(), func() tea.Msg { return refreshed{service(req), generation} })
+	return tea.Batch(tick(), alert, func() tea.Msg { return refreshed{service(req), generation} })
 }
 
 func (m *model) applyRefresh(msg refreshed) {
 	m.refreshing = false
 	m.nextRefresh = time.Now().Add(30 * time.Second)
-	if msg.generation != m.generation || m.busy != "" || m.form != nil {
+	if msg.generation != m.generation || m.busy != "" || m.form != nil || m.choice != nil || m.manual {
 		return
 	}
 	id, scope := m.selected().ID, m.scope
 	if msg.data.Error != "" {
-		m.data.Warning = "Refresh failed · Ctrl+R to retry"
+		m.data.Warning = "Stale data · " + printable(msg.data.Error)
 		return
 	}
 	m.setData(msg.data)

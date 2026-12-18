@@ -1,10 +1,12 @@
 """Read the current user's PAM catalog. Never return credentials to the UI."""
 import base64
+import hashlib
+import ssl
 import http.client
 import json
 import re
 import subprocess
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 
 
 class CatalogError(Exception):
@@ -41,6 +43,7 @@ def account(row):
     ] if row.get(field)]
     return {
         "id": row.get("id") or path,
+        "folderId": row.get("folderId"),
         "pending": row.get("accessStatus") == "pending",
         "needsReason": bool(row.get("requireReason")),
         "path": clean(path), "type": clean(row["accountType"]), "blocked": blocked,
@@ -93,11 +96,13 @@ def session_pages(get, user_id):
     return sorted(rows.values(), key=lambda r: r["expiry"] or "~")
 
 
-def load(flags, *, sessions=False):
+def load(flags, *, sessions=False, dashboard=None, approval=None):
     scope = [a for a in flags if a.startswith(("--profile=", "--org="))]
     info = cli("profile", "current", *scope)
     fields = dict(line.split(": ", 1) for line in info.splitlines() if ": " in line)
     profile = fields["Profile"]
+    if "Domain" not in fields:
+        raise CatalogError("Profile unavailable. Check infisical profile list or sign in.")
     domain = urlsplit(fields["Domain"])
     if (domain.scheme != "https" or not domain.hostname or domain.username is not None
             or domain.path.rstrip("/") not in ("", "/api") or domain.query or domain.fragment):
@@ -110,8 +115,16 @@ def load(flags, *, sessions=False):
     # Check tenant consistency only. Infisical validates the signed token itself.
     claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "==="))
     for label, key in [("Organization", "organizationId"), ("Sub-organization", "subOrganizationId")]:
+        if label == "Organization" and any(a.startswith("--org=") for a in scope):
+            reported = fields.get(label, "")
+            matches = reported == claims.get(key) or reported.endswith(f"({claims.get(key)})")
+            if "--org=" + str(claims.get(key)) not in scope or not matches:
+                raise CatalogError("Organization mismatch. Enter the organization ID or use its profile.")
+            continue
         if fields.get(label) and not fields[label].endswith(f"({claims.get(key)})"):
             raise CatalogError("Profile and session scopes differ. Check infisical profile current.")
+    identity = hashlib.sha256(json.dumps([domain.netloc, profile, claims.get("organizationId"),
+                                          claims.get("subOrganizationId"), claims.get("userId")]).encode()).hexdigest()
     org = fields.get("Sub-organization") or fields.get("Organization", "")
     caption = clean(profile + " / " + org.rsplit(" (", 1)[0])
     connection = http.client.HTTPSConnection(domain.hostname, domain.port, timeout=10)
@@ -120,16 +133,105 @@ def load(flags, *, sessions=False):
         # A direct HTTPS connection never follows redirects carrying the bearer token.
         connection.request("GET", path, headers={"Authorization": "Bearer " + token})
         response = connection.getresponse()
+        if response.status != 200:
+            # A failed optional history read must not poison the next request.
+            connection.close()
         if response.status == 401:
             raise CatalogError("Session expired. Run infisical login and refresh.")
         if response.status == 403:
             raise CatalogError("PAM listing denied. Check your profile and organization.")
+        if response.status == 429:
+            raise CatalogError("Infisical rate limit reached. Wait before refreshing.")
+        if response.status >= 500:
+            raise CatalogError("Infisical is unavailable. Try Ctrl+R later.")
         if response.status != 200:
             raise CatalogError(f"Account list unavailable (HTTP {response.status}).")
         return json.load(response)
 
     try:
         rows = session_pages(get, claims.get("userId")) if sessions else pages(get)
+        if dashboard is not None:
+            dashboard["identity"] = identity
+            if dashboard.get("history") and not history(get, rows, claims.get("userId")):
+                dashboard["warning"] = "Partial request history · current grants still shown"
+            if dashboard.get("activity"):
+                try:
+                    dashboard["active"] = session_pages(get, claims.get("userId"))
+                except (CatalogError, KeyError, TypeError, ValueError, OSError, http.client.HTTPException):
+                    dashboard["activityUnavailable"] = True
+        if approval:
+            approval(profile, caption, identity, rows, lambda *args: submit(connection, token, *args))
         return profile, caption, rows
+    except ssl.SSLError:
+        raise CatalogError("TLS verification failed. Check the profile domain and trusted CA.")
+    except (OSError, http.client.HTTPException):
+        raise CatalogError("Cannot reach Infisical. Check your network, VPN and profile domain.")
     finally:
         connection.close()
+
+
+def history(get, rows, user):
+    """Decorate visible accounts with this user's latest session request only."""
+    if not user:
+        return False
+    by_id = {r["id"]: r for r in rows}
+    latest = {}
+    complete = True
+    # Bound the number of calls per refresh, even in very large organizations.
+    budget = 20
+    for folder in sorted({r["folderId"] for r in rows if r.get("folderId")}):
+        offset = 0
+        try:
+            while True:
+                if not budget:
+                    complete = False
+                    break
+                budget -= 1
+                page = get("/api/v1/pam/access-requests?" + urlencode(
+                    dict(folderId=folder, limit=100, offset=offset)))
+                for item in page["requests"]:
+                    if item.get("requesterId") != user or item.get("accessType") != "session":
+                        continue
+                    payload = (item.get("requestData") or {}).get("requestData") or {}
+                    key = payload.get("accountId")
+                    if key not in by_id or by_id[key]["folderId"] != folder:
+                        continue
+                    if key not in latest or item["createdAt"] > latest[key]["createdAt"]:
+                        latest[key] = item
+                offset += len(page["requests"])
+                if offset >= page["totalCount"]:
+                    break
+                if not page["requests"]:
+                    complete = False
+                    break
+        except (CatalogError, KeyError, TypeError, ValueError, OSError, http.client.HTTPException):
+            complete = False
+    for key, item in latest.items():
+        state = {"pending": "Pending", "open": "Pending", "approved": "Approved",
+                 "rejected": "Denied", "denied": "Denied", "cancelled": "Cancelled",
+                 "expired": "Expired"}.get(item.get("status"))
+        if item.get("grantStatus") in ("expired", "revoked"):
+            state = item["grantStatus"].capitalize()
+        if state:
+            by_id[key]["decision"] = state
+            by_id[key]["requestedAt"] = clean(item.get("createdAt"))
+    return complete
+
+
+def submit(connection, token, account_id, seconds, reason):
+    # Never retry an ambiguous write. The next read reconciles with the server.
+    payload = json.dumps(dict(accountId=account_id, duration=f"{seconds}s",
+                              reason=reason, accessType="session"))
+    try:
+        connection.request("POST", "/api/v1/pam/access-requests", body=payload,
+                           headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        result = connection.getresponse()
+        if result.status == 401:
+            raise CatalogError("Session expired. Sign in again and check Requests.")
+        if result.status in (400, 403, 409, 422):
+            raise CatalogError("Request refused. Check Requests, policy, reason and duration in Infisical.")
+        if result.status in (200, 201) and json.load(result)["request"]["id"]:
+            return
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        pass
+    raise CatalogError("Submission unconfirmed. Refresh Requests before retrying.")
