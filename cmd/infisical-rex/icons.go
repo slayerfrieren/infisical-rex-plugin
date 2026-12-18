@@ -30,18 +30,31 @@ var resourceLogos = sync.OnceValue(func() map[string]image.Image {
 			continue
 		}
 		asset := strings.TrimSuffix(file.Name(), ".png")
-		// Keep fine, dark strokes visible on a dark terminal.
-		switch asset {
-		case "amazonwebservices", "cockroachlabs", "mysql", "microsoftsqlserver":
-			tile := image.NewRGBA(img.Bounds())
-			draw.Draw(tile, tile.Bounds(), image.White, image.Point{}, draw.Src)
-			draw.Draw(tile, tile.Bounds(), img, image.Point{}, draw.Over)
-			img = tile
-		}
-		logos[asset] = img
+		logos[asset] = paddedLogo(asset, img)
 	}
 	return logos
 })
+
+// Rex fills the whole cell with each image. Leave transparent space between
+// rows, with a little more around solid square marks to balance their weight.
+func paddedLogo(asset string, img image.Image) image.Image {
+	pad := 16
+	if asset == "windows11" || asset == "clickhouse" {
+		pad = 24
+	}
+	size := img.Bounds().Size()
+	tile := image.NewRGBA(image.Rect(0, 0, size.X+2*pad, size.Y+2*pad))
+	dst := tile.Bounds().Inset(pad)
+	switch asset {
+	case "amazonwebservices", "cockroachlabs", "mysql", "microsoftsqlserver":
+		// Trace fine dark strokes with a light edge instead of a white box.
+		for _, offset := range []image.Point{{-3, 0}, {3, 0}, {0, -3}, {0, 3}} {
+			draw.DrawMask(tile, dst.Add(offset), image.White, image.Point{}, img, img.Bounds().Min, draw.Over)
+		}
+	}
+	draw.Draw(tile, dst, img, img.Bounds().Min, draw.Over)
+	return tile
+}
 
 // Build placements with the text in each view. A nil list keeps the original
 // text layout on terminals without graphics support.

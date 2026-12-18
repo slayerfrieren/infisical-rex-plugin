@@ -109,6 +109,35 @@ func TestResourceSpacing(t *testing.T) {
 	}
 }
 
+func TestAccountColumns(t *testing.T) {
+	m := loaded(accounts)
+	m.width = 166
+	m.data.Rows[1].Path = "team/production/orders-db"
+	clickLabel(t, m, firstRow+1, "team/production")
+	if m.selected().ID != "b" {
+		t.Fatal("folder click missed the account")
+	}
+	lines := strings.Split(m.View().Content, "\n")
+	header := ansi.Strip(lines[firstRow-1])
+	line := ansi.Strip(lines[firstRow+1])
+	if !strings.Contains(header, "FOLDER") || strings.Index(header, "FOLDER") != ansi.StringWidth(strings.Split(line, "team/production")[0]) ||
+		!strings.Contains(line, "› orders-db") || !strings.Contains(ansi.Strip(lines[firstRow]), "team/production/orders-db") {
+		t.Fatalf("unexpected wide layout\n%s\n%s", header, line)
+	}
+	if !strings.Contains(lines[firstRow+1], selected.Render("›")+" ") {
+		t.Fatal("only the selection marker should use reverse video")
+	}
+	m.width = 52
+	lines = strings.Split(ansi.Strip(m.View().Content), "\n")
+	if strings.Contains(lines[firstRow-1], "FOLDER") || !strings.Contains(lines[firstRow+1], "…/orders-db") ||
+		!strings.Contains(lines[firstRow+1], "  Approval") {
+		t.Fatal(lines[firstRow+1])
+	}
+	if m.selected().Path != "team/production/orders-db" {
+		t.Fatal("display truncation changed the account path")
+	}
+}
+
 func TestLogoAndTransition(t *testing.T) {
 	m := loaded(accounts)
 	m.motion = true

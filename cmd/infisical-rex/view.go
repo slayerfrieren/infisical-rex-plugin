@@ -102,57 +102,81 @@ func (m *model) details(label string) []string {
 	return append(detail, "", info)
 }
 
+// Widths include gutters. Keep them independent of the visible rows so
+// scrolling, searching and changing folders never move the columns.
+type tableColumns struct{ name, folder, kind, access int }
+
+func columnsFor(width int, p page) tableColumns {
+	c := tableColumns{access: len("Unavailable")}
+	if p == sessions {
+		c.access = len("STATE / LEFT")
+	}
+	if width >= 45 {
+		// Two cells for the mark, one space, CockroachDB and a gutter.
+		c.kind = min(20, 16+(width-45)/5)
+	}
+	if width >= 76 {
+		c.access += 2
+		if p != sessions {
+			c.folder = width / 4
+		}
+	}
+	c.name = width - c.folder - c.kind - c.access
+	return c
+}
+
+func column(value string, width int) string {
+	if width == 0 {
+		return ""
+	}
+	return cell(value, width-2) + "  "
+}
+
+func (c tableColumns) header(p page) string {
+	title, state := "ACCOUNT", "ACCESS"
+	if p == sessions {
+		title, state = "PANE / ACCOUNT", "STATE / LEFT"
+	}
+	return heading.Render(column("  "+title, c.name) + column("FOLDER", c.folder) +
+		column("TYPE", c.kind) + cell(state, c.access))
+}
+
+func (c tableColumns) account(r row, p page) (string, string) {
+	star := ""
+	if r.Star {
+		star = "★ "
+	}
+	if folder := folderOf(r); folder != "" && p != sessions {
+		base := r.Path[len(folder)+1:]
+		if c.folder > 0 {
+			return star + base, folder
+		}
+		// Keep the distinguishing part of a long path in compact panes.
+		// Reserve the selection marker, gutter, star and slash first.
+		room := c.name - 2 - 2 - ansi.StringWidth(star) - 1
+		prefix := ansi.Truncate(printable(folder), max(1, room-ansi.StringWidth(printable(base))), "…")
+		return star + prefix + "/" + base, ""
+	}
+	return star + r.Path, ""
+}
+
 func (m *model) table(width int, icons *iconList) []string {
 	if m.loading() {
 		return m.loadingPanel(width)
 	}
 	left := m.listWidth()
-	// Reserve real cells for both gutters, even when a value is truncated.
-	accessWidth := len("Unavailable")
-	if m.page == sessions {
-		accessWidth = len("STATE / LEFT")
-	}
-	kindWidth := 0
-	if left >= 45 {
-		// CockroachDB needs 11 cells plus the symbol and gutter.
-		kindWidth = max(15, min(17, left-31))
-		if icons != nil {
-			kindWidth = max(16, kindWidth)
-		}
-	}
-	nameWidth := left - kindWidth - accessWidth
-	columns := func(name, kind, access string) (string, string, string) {
-		name = cell(name, nameWidth-2) + "  "
-		if kindWidth == 0 {
-			kind = ""
-		} else {
-			kind = cell(kind, kindWidth-2) + "  "
-		}
-		return name, kind, cell(access, accessWidth)
-	}
-	title, state := "ACCOUNT", "ACCESS"
-	if m.page == sessions {
-		title, state = "PANE / ACCOUNT", "STATE / LEFT"
-	}
-	a, b, c := columns(title, "TYPE", state)
-	lines := []string{heading.Render(a + b + c)}
+	cols := columnsFor(left, m.page)
+	lines := []string{cols.header(m.page)}
 	count := m.capacity()
 	start := m.offset
 	for i := start; i < start+count; i++ {
 		line := strings.Repeat(" ", left)
 		if i < len(m.visible) {
 			r := m.data.Rows[m.visible[i]]
-			name := r.Path
-			if r.Star {
-				name = "★ " + name
-			}
-			prefix := "  "
-			if i == m.cursor {
-				prefix = "› "
-			}
+			name, folder := cols.account(r, m.page)
 			kind, status := "", r.Status
-			if kindWidth > 0 {
-				kind = icons.label(r.Type, leftMargin+nameWidth, firstRow+i-start)
+			if cols.kind > 0 {
+				kind = icons.label(r.Type, leftMargin+cols.name+cols.folder, firstRow+i-start)
 			}
 			if r.Remote {
 				if icons == nil || resourceLogos()[resources[r.Type].asset] == nil {
@@ -160,16 +184,19 @@ func (m *model) table(width int, icons *iconList) []string {
 				}
 				status = remaining(r.Expiry, m.now)
 			}
-			name, kind, access := columns(prefix+name, kind, status)
-			if i == m.cursor {
-				line = selected.Render(name + kind + access)
-			} else {
-				tone := statusStyle(r.Status)
-				if r.Remote && (status == "Expired" || status == "Unknown") {
-					tone = statusStyle(status)
-				}
-				line = name + resource.Render(kind) + tone.Render(access)
+			tone := statusStyle(r.Status)
+			if r.Remote && (status == "Expired" || status == "Unknown") {
+				tone = statusStyle(status)
 			}
+			prefix, primary, secondary := "  ", text, rule
+			if i == m.cursor {
+				prefix, primary, secondary = selected.Render("›")+" ", highlight, text
+			}
+			line = prefix + primary.Render(column(name, cols.name-2))
+			if cols.folder > 0 {
+				line += secondary.Render(column(folder, cols.folder))
+			}
+			line += primary.Render(column(kind, cols.kind)) + tone.Bold(i == m.cursor).Render(cell(status, cols.access))
 		} else if i == 0 && m.busy == "" {
 			empty := "No matches"
 			if m.manual {

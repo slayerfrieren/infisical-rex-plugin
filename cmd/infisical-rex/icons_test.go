@@ -1,12 +1,30 @@
 package main
 
 import (
+	"image"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
+
+func TestLogoMargins(t *testing.T) {
+	for name, img := range resourceLogos() {
+		bounds := img.Bounds()
+		ink := image.Rectangle{}
+		for y := 0; y < bounds.Dy(); y++ {
+			for x := 0; x < bounds.Dx(); x++ {
+				if _, _, _, a := img.At(x, y).RGBA(); a != 0 {
+					ink = ink.Union(image.Rect(x, y, x+1, y+1))
+				}
+			}
+		}
+		if ink.Empty() || !ink.In(bounds.Inset(bounds.Dx()/10)) {
+			t.Errorf("%s: expected visible logo with transparent spacing, got %v in %v", name, ink, bounds)
+		}
+	}
+}
 
 // Mirror Infisical's PamAccountType independently of our aliases and local
 // pane kinds so a missing mapping can't silently skip the layout tests.

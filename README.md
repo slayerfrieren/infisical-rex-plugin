@@ -85,7 +85,7 @@ Open the floating browser or Browse accounts. Use **←** and **→** to switch 
 
 Start typing while the catalog loads. Search checks the account path, type, access status, template and description. The line below Search explains matches outside the selected account’s path. Requests counts only pending accounts and Favorites counts only starred accounts.
 
-The Go browser uses your Rex theme’s ANSI palette. The selected row swaps the terminal’s foreground and background colors. Status labels and the selection arrow remain visible without color.
+The Go browser uses your Rex theme’s ANSI palette. A small arrow and bold text mark the selected account. Wide tables show folders separately and the Details panel shows the full path. In smaller panes, the table shortens the folder first to keep account names readable.
 
 Rex displays bundled resource logos in the Type column, Details and access review. The [resource marks](cmd/infisical-rex/icons/README.md) retain their own colors and load offline. Terminals without Kitty graphics use text symbols beside the same resource names.
 
