@@ -299,7 +299,7 @@ func (m *model) action() string {
 		return heading.Render(label + "…")
 	}
 
-	if (m.page == requests && !m.requestReady(m.selected())) || m.selected().Pending {
+	if (m.page == requests && !m.requestReady(m.selected())) || (m.selected().Pending && m.selected().Blocked == "") {
 		return warning.Render("Read only   Ctrl+R to refresh")
 	}
 	if m.page == sessions {

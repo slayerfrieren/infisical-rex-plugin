@@ -6,7 +6,7 @@
 
 ## Keyboard shortcuts
 
-With the [README setup](../README.md#install), **⌘⇧K** opens the floating browser directly. For the shortcuts below, press **⌘⌥K**, release it, then press one letter. Esc cancels. You can also find the six actions under **Infisical** in the Rex palette.
+With the [README setup](../README.md#install), **⌘⇧K** opens the floating browser directly. For the shortcuts below, press **⌘⌥K**, release it, then press one letter. Esc cancels. You can also find the actions under **Infisical** in the Rex palette.
 
 | Key | Action | Behavior |
 |---|---|---|
@@ -15,6 +15,7 @@ With the [README setup](../README.md#install), **⌘⇧K** opens the floating br
 | S | Switch tabs | Focus a PAM terminal in this Rex session, including prompts and finished tabs. |
 | R | My access requests | Review decisions and connect to a granted account. Ctrl+R refreshes. |
 | F | Favorites | Browse accounts starred with Ctrl+F in the active profile. |
+| K | Secrets | Browse key names and sources, compare environments and open a scoped shell. |
 | E | Environment shell | Choose a linked project directory, environment and folder. Type `open` to start Bash with the selected secrets. |
 
 ## Go browser
@@ -81,13 +82,13 @@ Quick Connect, Browse and Favorites remember the most recently opened tab for ea
 
 In the Go browser, choose an account and press Enter to reuse a matching connection or open **Review access**. The default duration is one hour or the account limit if shorter. Click a preset, or choose Edit for a custom duration such as `1h15m`. Use Tab or Shift+Tab to move between duration, audit reason and confirmation. In the reason field, Enter moves to confirmation. Press Enter again to submit, or click Connect or Request access. Esc cancels the review.
 
-The browser checks the selected account and policy again before launch. The CLI handles interactive authentication, MFA and session creation. Keep the connection tab open for any prompts. Quick Connect, manual paths and the curses fallback keep the original in-tab prompts.
+The browser checks the selected account and policy again before launch. The CLI handles interactive authentication, MFA and session creation. Keep the connection tab open for any prompts. Quick Connect and manual paths keep the original in-tab prompts.
 
 The **Connect**, **Start SSH proxy** and **Proxy + Shell** palette actions open a picker inside the connection tab. For a proxy, wait for the CLI's instructions and use your own client. The right-hand shell is independent. Closing it does not stop the proxy. Stop the proxy explicitly when finished.
 
 ## Resource workspaces
 
-**Tab** changes the suggested mode before review. The full Go browser prefers the last available mode used for this account, then an installed client. Check the mode before connecting. The quick picker and curses fallback retain their simpler flows.
+**Tab** changes the suggested mode before review. The full Go browser prefers the last available mode used for this account, then an installed client. Check the mode before connecting. The quick picker keeps its simpler flow.
 
 See [supported resources and clients](../README.md#resource-workspaces) for the full list.
 
@@ -104,6 +105,35 @@ Choose **Proxy + RDP** to open the matching CLI-generated file with the default 
 Kubernetes uses a temporary kubeconfig. AWS IAM and Google Cloud service accounts use private temporary configuration. For Azure, the Infisical CLI handles `az` login and the interactive shell.
 
 Scoped workspaces use a temporary home for the interactive shell. Save work elsewhere. Exiting the shell ends the helper and removes its temporary directory. Plain Connect delegates configuration and cleanup to the installed CLI. This may affect your regular client configuration.
+
+## Secrets
+
+Use **Infisical · Browse secrets** in the palette. Select a project, environment and folder with **Enter**. Type to filter, **Ctrl+U** clears the search, **Ctrl+R** refreshes and **Esc** returns one step at a time. The project list uses the CLI's current user profile. Reopen Secrets after changing profiles.
+
+The browser requests key names and metadata with values, reference expansion and personal overrides disabled. A local definition wins, then the last visible import, then earlier imports. Select a key to see its source and any visible definitions it overrides. Numbered import rows show the order returned by the API. Permissions may hide other sources.
+
+**Tab** cycles through other environments at the same path. **Both** means the key and displayed source match. **Source differs** includes changes in import position, environment or path. Neither status compares secret values. A missing or inaccessible folder can produce an error. Press **Esc** to leave comparison.
+
+**Ctrl+E** in a single folder asks you to confirm the profile, project, environment and path. Type `open` only if you trust that scope. The CLI starts Bash with the folder's secrets, including imports under its normal resolution rules. This can include personal overrides and expanded references absent from the browser. The demo disables shell launches.
+
+## Native blocks (preview)
+
+On Rex builds supporting Lua plugins (tested with 1.1.0-preview.2), add `pam.native()` after the import and reload Rex. Older builds keep the standard actions. Native blocks are optional and leave the popup shortcut intact.
+
+Try a fixture in an existing Rex session with `rex do infisical_native_pam demo=true` or `rex do infisical_native_secrets demo=true`. The palette's **Native Accounts**, **Favorites**, **Requests**, **Sessions** and **Secrets** actions use your active profile by default. Directly created explorer blocks default to demo data unless given `demo=false`.
+
+- Type to filter, use arrows to select, **Ctrl+D** to open a following inspector, **Ctrl+R** to refresh and **Esc** to go back. Reopen the inspector after a plugin reload.
+- **Enter** on an eligible account opens a separate Go review pane. It checks identity and account again. An approved request still needs review. Refresh the list after submitting. Use the standard browser to change favorites, switch profiles or manage local panes. Native Sessions shows a snapshot of your active server sessions.
+- In Secrets use **Enter** for navigation, **Tab** to compare and **Ctrl+E** for the confirmed shell. The native views are keyboard driven.
+
+To opt into structured reads for palette-created blocks, use `pam.native({agents = true})` **in place of** `pam.native()`. For example, in an existing private Rex session, run the following.
+
+```sh
+rex do infisical_native_secrets demo=true --json
+rex block call -b "BLOCK_ID" selection
+```
+
+Replace `BLOCK_ID` with the returned ID. All explorers support `selection`. Accounts, Requests and Favorites expose `account_details`, Sessions exposes `session_status`, and Secrets exposes `provenance` on a selected key and `compare` during comparison. These methods read the cached selection only. No method launches, changes selection, submits access, or retrieves values. An operator who can create blocks can also set the `agents` option directly. Treat Rex control access as privileged.
 
 ## Environment shell
 
@@ -144,7 +174,11 @@ To use **⌘⇧K** as a prefix instead of opening the popup, replace both bindin
 
 ### Update the plugin
 
-After reviewing and updating your checkout, rebuild the Go browser and reload the Lua actions.
+For a managed install, review the updated checkout and rerun `./install.sh --source`. Once a release exists, `./install.sh` downloads the latest macOS build and verifies SHA-256 against the release manifest. Use `./install.sh --tag vX.Y.Z` with a published version to pin or roll back. Run `rex config check && rex config reload` after switching versions.
+
+The installer keeps builds in `~/.local/share/infisical-rex/` and switches the `current` symlink. The optional `--configure` updates the exact old README import in the default config or adds the default bindings to a fresh setup. It leaves unfamiliar imports and conflicting default shortcuts for manual review. If needed, restore the printed `init.lua.before-infisical-*` backup after reviewing any newer edits. Protect backups like your Rex config.
+
+To continue loading directly from a checkout with the old import, rebuild before reloading.
 
 ```sh
 cd ~/infisical-rex-plugin
@@ -153,7 +187,7 @@ rex config check && rex config reload
 rex actions | grep infisical
 ```
 
-Close and reopen the browser to use the new binary. Reloading clears Rex’s in-memory tab tracking. If you skip the build or move the binary out of `bin/`, new panes use the simpler Python curses browser. Python also handles the catalog, one-shot picker and connection helpers for the Go browser.
+Close and reopen the browser to use the new binary. Reloading clears Rex’s in-memory tab tracking. Keep the binary and Lua files from the same build. The Go executable is required for all browsers and helpers.
 
 ### Troubleshoot
 
@@ -179,4 +213,4 @@ If you set `XDG_CONFIG_HOME`, both use its `infisical-rex/` directory. Close the
 
 ### Uninstall
 
-End your connections and stop independent proxies. Remove the Lua import, bindings and saved actions from your Rex config, run `rex config check && rex config reload`, then remove the checkout. Stars and recent launches are stored separately.
+End your connections and stop independent proxies. Remove the Lua import, bindings and saved actions from your Rex config, run `rex config check && rex config reload`, then remove the managed install directory or the checkout you used. Stars and recent launches are stored separately.

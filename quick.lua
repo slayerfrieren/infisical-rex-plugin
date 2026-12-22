@@ -1,6 +1,7 @@
 -- Loaded by pam.shortcuts(). Also usable directly with rex do --action.
 local source = debug.getinfo(1, "S").source:gsub("^@", "")
 local dir = assert(source:match("^(.+)/[^/]+$"), "Load quick.lua from a file")
+local binary = dir .. "/bin/infisical-rex"
 local home = os.getenv("HOME")
 
 local labels = { ["--quick"] = "PAM quick connect", ["--tabs"] = "PAM switcher", ["--popup"] = "PAM browser" }
@@ -34,8 +35,7 @@ local function overlay(ctx, view)
     layout = rex.layout.block{
       flavor = "com.superlogical.terminal.shell", label = labels[view],
       options = {
-        command = { "python3", "-I", "-B", dir .. "/browser.py",
-                    view, tabs and ctx.session_id or "" },
+        command = { binary, view },
         cwd = home, exit = { on_completion = true },
       },
     },
@@ -59,7 +59,7 @@ local function quick(ctx)
   end
 
   local result = rex.exec(
-    { "/bin/bash", "-lc", 'exec python3 -I -B "$1" --menu', "pam", dir .. "/browser.py" },
+    { "/bin/bash", "-lc", 'exec "$1" --menu', "pam", binary },
     { cwd = home, timeout = 12, stderr = false })
   if not result or not result.ok then return overlay(ctx) end
   local ok, menu = pcall(rex.json.decode, result.stdout)

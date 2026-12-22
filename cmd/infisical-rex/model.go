@@ -27,6 +27,8 @@ var titles = []string{"Accounts", "Sessions", "Requests", "Favorites", "Quick co
 var basicModes = []string{"Connect", "Proxy + Shell", "Proxy"}
 
 type model struct {
+	pickOnly, reviewOnly                       bool
+	picked                                     *request
 	profile, org, historyFile, modeID          string
 	history                                    []preference
 	recent                                     bool
@@ -99,6 +101,9 @@ func (m *model) load() tea.Cmd {
 }
 
 func (m *model) Init() tea.Cmd {
+	if m.reviewOnly {
+		return tea.Batch(tick(), tea.RequestImageSupport)
+	}
 	if m.popup {
 		return tea.Batch(m.start(request{Op: "catalog", Restore: true}), tick(), tea.RequestImageSupport)
 	}
@@ -312,6 +317,12 @@ func (m *model) modes() ([]string, int) {
 	if m.modeID != "" && m.modeID != r.ID {
 		mode = ""
 	}
+	if m.pickOnly {
+		if m.mode == "Proxy" {
+			return basicModes, 2
+		}
+		return basicModes, 0
+	}
 	if mode == "" && m.page != quick && !m.manual {
 		mode = m.preferred(r, m.data.Installed)
 	}
@@ -360,6 +371,10 @@ func (m *model) activate(fresh bool) tea.Cmd {
 	if r.Type == "cockroachdb" && r.Status != "Approval" && m.data.UnsupportedCockroach {
 		m.notice = "CockroachDB needs a compatible CLI (unsupported in 0.44.13)"
 		return nil
+	}
+	if m.pickOnly {
+		m.picked = &req
+		return tea.Quit
 	}
 	if m.page == quick || m.manual {
 		return m.start(req)
@@ -502,7 +517,7 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 		}
 		return m.changePage(page((int(m.page) + step + int(quick)) % int(quick)))
 	case "ctrl+r":
-		if !m.manual {
+		if !m.manual && !m.pickOnly {
 			m.reload = m.currentState()
 		}
 		m.clear()
@@ -529,6 +544,9 @@ func (m *model) shortcut(key, text string) tea.Cmd {
 			m.folder = m.nextFilter(m.folder, folderOf)
 		}
 	case "tab":
+		if m.pickOnly {
+			return nil
+		}
 		if editable || m.page == requests && m.requestReady(m.selected()) {
 			choices, i := m.modes()
 			m.mode = choices[(i+1)%len(choices)]
