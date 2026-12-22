@@ -102,6 +102,9 @@ func (m *model) formKey(key, text string) tea.Cmd {
 	f.problem = ""
 	switch key {
 	case "esc", "cancel":
+		if m.reviewOnly {
+			return tea.Quit
+		}
 		m.form = nil
 	case "ctrl+t":
 		if f.account.Type == "windows-ad" && f.account.Status != "Approval" {

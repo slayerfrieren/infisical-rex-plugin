@@ -1,6 +1,7 @@
 -- Load once from Rex's init.lua. Each favorite is another searchable palette action.
 local source = debug.getinfo(1, "S").source:gsub("^@", "")
 local directory = assert(source:match("^(.+)/[^/]+$"), "Load infisical.lua from a file")
+local binary = directory .. "/bin/infisical-rex"
 local fields = {
   path = "string?", duration = "string?", profile = "string?", org = "string?",
   target = "string?", port = "number?", proxy = "boolean?", workspace = "boolean?",
@@ -112,7 +113,7 @@ local function open_tab(ctx, options, name, view)
     if existing then return existing end
   end
   if options.lookup then return { reused = false } end
-  local command = { "/bin/bash", directory .. "/pam.sh", options.path or "", options.duration or "" }
+  local command = { binary, "--access", options.path or "", options.duration or "" }
   for _, key in ipairs({ "profile", "org", "target", "port" }) do
     if options[key] then
       table.insert(command, "--" .. key .. "=" .. tostring(options[key]))
@@ -127,12 +128,7 @@ local function open_tab(ctx, options, name, view)
   if options.helper then
     table.insert(command, 5, "--helper=" .. options.helper)
   end
-  local browser = view and view ~= "--environment"
-  if browser then
-    command = { "python3", "-I", "-B", directory .. "/browser.py", view, "" }
-  elseif view == "--environment" then
-    command = { "/bin/bash", directory .. "/environment.sh" }
-  end
+  if view then command = { binary, view } end
 
   local shell = "com.superlogical.terminal.shell"
   local home = os.getenv("HOME")
@@ -148,7 +144,7 @@ local function open_tab(ctx, options, name, view)
     layout = rex.layout.horizontal(0.45, layout, rex.layout.block{
       flavor = shell, label = options.client,
       options = { cwd = home, exit = { on_completion = false }, command = {
-        "python3", "-I", "-B", directory .. "/db_client.py", options.client,
+        binary, "--client", options.client,
       } },
     })
   elseif options.workspace then
@@ -159,7 +155,7 @@ local function open_tab(ctx, options, name, view)
   local fallback = options.workspace and "Proxy + Shell" or (proxy and "SSH proxy" or "Connect")
   local label = name or options.path or fallback
   if #label > 120 then label = fallback end
-  local prefix = view == "--environment" and "Infisical · " or "PAM · "
+  local prefix = (view == "--environment" or view == "--secrets") and "Infisical · " or "PAM · "
   local window = { window_label = prefix .. label, layout = layout }
   local session_id = ctx.session_id
   local result, err
@@ -254,6 +250,8 @@ view_action("infisical_pam_favorites", "Infisical PAM · Favorites",
   "Browse starred accounts in the current profile", "Favorites", "--favorites")
 view_action("infisical_pam_requests", "Infisical PAM · My access requests",
   "Check access decisions and granted accounts", "Access requests", "--requests")
+view_action("infisical_secrets", "Infisical · Browse secrets",
+  "Explore key names, sources and environment differences", "Secrets", "--secrets")
 view_action("infisical_environment", "Infisical · Environment shell…",
   "Choose a linked project and confirm before starting a shell", "Environment", "--environment")
 
@@ -277,10 +275,40 @@ local function shortcuts(prefix)
   rex.bind(prefix or "cmd+shift+k", "client.mode.enter", { name = "infisical", once = true })
   for key, action in pairs({
     a = "quick_connect", b = "pam_accounts", s = "switch_tabs",
-    r = "pam_requests", f = "pam_favorites", e = "environment",
+    r = "pam_requests", f = "pam_favorites", e = "environment", k = "secrets",
   }) do
     rex.bind("infisical/" .. key, "infisical_" .. action)
   end
 end
 
-return { favorite = favorite, shortcuts = shortcuts }
+-- Native Lua blocks require the preview plugin runtime. Stable shortcuts and
+-- the terminal browsers remain available independently.
+local function native(opts)
+  if not rex.plugin then return false end
+  local previous = package.path
+  package.path = directory .. "/?.lua;" .. previous
+  rex.plugin{name = "io.infisical.explorer", module = "infisical_blocks"}
+  package.path = previous
+  for product, title in pairs({pam = "Accounts", sessions = "Sessions", requests = "Requests",
+    favorites = "Favorites", secrets = "Secrets"}) do
+    local flavor = "io.infisical.explorer." .. product
+    rex.action{
+      name = "infisical_native_" .. product, title = "Infisical · Native " .. title,
+      category = "Infisical", args = {demo = "boolean?"},
+      run = function(ctx, args)
+        assert(ctx.session_id, "Open a Rex session first")
+        local result, err = rex.session.new_window{
+          session_id = ctx.session_id, focus = true, window_label = "Infisical · " .. title,
+          layout = rex.layout.block{flavor = flavor, options = {
+            demo = args.demo == true, agents = opts ~= nil and opts.agents == true,
+          }},
+        }
+        if err then error(err, 0) end
+        return result
+      end,
+    }
+  end
+  return true
+end
+
+return { favorite = favorite, shortcuts = shortcuts, native = native }

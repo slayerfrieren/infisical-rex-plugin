@@ -33,6 +33,9 @@ func controls(items []control, x int) (string, string) {
 }
 
 func (m *model) navigation(x int) (string, string) {
+	if m.pickOnly {
+		return emphasis.Render("Select account"), ""
+	}
 	if m.overlay {
 		return emphasis.Render(titles[m.page]), ""
 	}
@@ -61,6 +64,9 @@ func (m *model) navigation(x int) (string, string) {
 }
 
 func (m *model) footer(x int) (string, string) {
+	if m.pickOnly {
+		return controls([]control{{"Enter Select", "enter"}, {"^P Path", "ctrl+p"}, {"^R Refresh", "ctrl+r"}, {"Esc Back", "esc"}}, x)
+	}
 	items := []control{{"? Help", "?"}, {"Esc Back", "esc"}, {"^R Refresh", "ctrl+r"}}
 	if m.page != sessions && m.page != requests {
 		items = append([]control{{"Tab Mode", "tab"}}, items...)
@@ -141,6 +147,12 @@ func (m *model) click(event tea.MouseClickMsg) tea.Cmd {
 	}
 	if y == 0 && x >= width-3 {
 		if m.form != nil {
+			if m.reviewOnly && m.busy == "" {
+				return tea.Quit
+			}
+			if m.busy != "" {
+				return nil
+			}
 			m.form = nil
 			return nil
 		}

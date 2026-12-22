@@ -1,21 +1,16 @@
-// The browser owns terminal rendering and input. The existing plugin owns
-// account discovery, favorites, Rex actions and all authentication.
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
 
 type row struct {
+	FolderID                                                                         string
 	Pane, Decision, RequestedAt                                                      string
 	PID, Active                                                                      int
 	Managed                                                                          bool
@@ -80,43 +75,58 @@ type result struct {
 
 type backend func(request) response
 
-func bridge(ctx context.Context, file string) backend {
-	return func(req request) response {
-		deadline, cancel := context.WithTimeout(ctx, 45*time.Second)
-		defer cancel()
-		if req.Op == "focus" {
-			return focusPane(deadline, req)
-		}
-		input, _ := json.Marshal(req)
-		cmd := exec.CommandContext(deadline, "python3", "-I", "-B", file, "--bridge")
-		cmd.Stdin = bytes.NewReader(input)
-		out, err := cmd.Output()
-		var data response
-		if deadline.Err() != nil {
-			return response{Error: "Operation timed out. Check Requests and Rex before retrying."}
-		}
-		if err != nil || json.Unmarshal(out, &data) != nil {
-			return response{Error: "Operation failed. Check Rex before retrying."}
-		}
-		return data
-	}
-}
+var version = "dev"
 
 func run() error {
-	if len(os.Args) != 2 {
-		return fmt.Errorf("start the browser from Rex or use --demo")
+	args := os.Args[1:]
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if len(args) == 0 {
+		return fmt.Errorf("start from Rex or use --demo")
 	}
-	view, ok := views[os.Args[1]]
+	switch args[0] {
+	case "--install":
+		if len(args) == 1 || len(args) == 2 && args[1] == "--configure" {
+			return install(len(args) == 2)
+		}
+	case "--version":
+		fmt.Println("infisical-rex", version)
+		return nil
+	case "--native":
+		return nativeSnapshot(ctx)
+	case "--secrets", "--demo-secrets":
+		return secretsBrowser(ctx, args[0] == "--demo-secrets")
+	case "--scoped-shell":
+		if len(args) == 6 {
+			return selectedShell(ctx, location{Identity: args[1], Project: args[2], Env: args[3], Path: args[4], Label: args[5]})
+		}
+	case "--review", "--demo-review":
+		if len(args) == 4 {
+			return reviewSelection(ctx, args[1], args[2], args[3], args[0] == "--demo-review")
+		}
+	case "--menu":
+		ctx, timeout := context.WithTimeout(ctx, 12*time.Second)
+		defer timeout()
+		return menu(ctx)
+	case "--environment":
+		return environmentShell()
+	case "--access":
+		if len(args) >= 3 {
+			return access(ctx, args[1], args[2], args[3:])
+		}
+	case "--client":
+		if len(args) == 2 {
+			return databaseClient(ctx, args[1])
+		}
+	}
+	if len(args) != 1 {
+		return fmt.Errorf("unexpected arguments")
+	}
+	view, ok := views[args[0]]
 	if !ok {
 		return fmt.Errorf("unknown view")
 	}
-	file, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	service := bridge(ctx, filepath.Join(filepath.Dir(file), "..", "browser.py"))
+	service := liveBackend(ctx)
 	demo := os.Args[1] == "--demo"
 	if demo {
 		service = demoBackend()
@@ -129,7 +139,7 @@ func run() error {
 	browser := newModel(view, service, demo)
 	browser.readHistory()
 	browser.popup = os.Args[1] == "--popup"
-	_, err = tea.NewProgram(browser).Run()
+	_, err := tea.NewProgram(browser).Run()
 	if err == nil && browser.popup && !demo {
 		if state := browser.snapshot(); state != nil {
 			service(*state)

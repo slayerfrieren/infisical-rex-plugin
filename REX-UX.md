@@ -8,9 +8,9 @@ The plugin uses [custom Rex actions](https://www.superlogical.com/rex/docs/custo
 
 ## Browser runtime
 
-The full browser, standalone Favorites and Requests views, floating Quick Connect and tab switcher run in Bubble Tea when `bin/infisical-rex` is present. Lua continues to create blocks. The native picker and the one-shot in-tab picker keep their existing paths. With no binary, all terminal views use curses.
+Lua launches `bin/infisical-rex` directly. The full browser, floating popup, one-shot picker, standalone views, tab switcher and portable Secrets explorer use Bubble Tea. The native Mac picker consumes a Go-generated menu. One Go runtime owns profile discovery, HTTPS requests, local history, launch validation, client pairing and cleanup. It resolves the Rex session through the current block when `REX_SESSION` is missing.
 
-Go handles pane focus through the Rex CLI, profile login, account ranking, scoped launch preferences and notifications. It issues catalog operations and periodic dashboard refreshes through `browser.py --bridge`. Each child exchanges one JSON request and response over pipes. Python keeps the existing catalog, hashed favorites, pane lookup and launch code. The model receives display data and routing fields. The bridge never returns the CLI token. The full Sessions view uses the Rex block ID to resolve its session even when the server omits `REX_SESSION`.
+[Native blocks](docs/guide.md#native-blocks-preview) are a separate opt-in integration tested on 1.1.0-preview.2. The plugin runtime handles drawing, search and navigation. A short-lived Go process receives a navigation object on stdin and returns a metadata snapshot. Browser selections feed a sibling inspector through ephemeral block caches. An eligible PAM selection opens the existing Bubble Tea review in a split. The review reloads the catalog before showing an account. The plugin delegates authentication and interactive sessions to the CLI.
 
 The browser accepts search input during discovery and ignores launch keys while an operation is pending. Animation stops when the operation completes. Narrow terminals show compact details below the list. A pane at least 80 columns by 18 rows shows the side panel.
 
@@ -18,7 +18,7 @@ The browser accepts search input during discovery and ignores launch keys while 
 
 The optional `infisical_pam_popup` action creates a focused layer in the window that owns the triggering block. A second invocation returns to the tracked popup in that window. On close, the Go browser can save navigation from Accounts, Requests or Favorites in Rex Lua memory. It uses the Rex session and a hash of the profile, organization caption and account identity scope. Typing during discovery takes precedence over the previous search. The cache holds up to 32 scopes and resets on config reload. Enter or a mouse action dismisses the popup only after a successful open or focus. The regular browser tab stays open after the same operation. Without a current pane the action falls back to Browse accounts.
 
-Bubble Tea enables mouse tracking only while the Go browser is running. Mouse actions use the same selection, filtering and launch checks as keyboard input. The curses fallback accepts keyboard input. Tests send terminal mouse reports into a private Rex session and check the focused block without targeting input at a specific pane.
+Bubble Tea enables mouse tracking only while the Go browser is running. Mouse actions use the same selection, filtering and launch checks as keyboard input. Tests send terminal mouse reports into a private Rex session and check the focused block without targeting input at a specific pane.
 
 ## Quick Connect
 
@@ -40,7 +40,7 @@ Both panes start in a single horizontal layout, including when Rex creates a new
 
 ## Review and session dashboard
 
-The Go browser first requests a lookup-only action, which cannot create a connection. If no matching pane exists, a review form collects duration and reason. Ctrl+N goes directly to review. The bridge rechecks account identity, profile, access flags and duration cap against the latest catalog before handing approved inputs to the launcher. Approval-only reviews submit a session request to `POST /api/v1/pam/access-requests` with the revalidated account ID and duration in seconds. They never open a terminal. The CLI handles MFA during connection.
+The Go browser first requests a lookup-only action, which cannot create a connection. If no matching pane exists, a review form collects duration and reason. Ctrl+N goes directly to review. The Go backend rechecks account identity, profile, access flags and duration cap against the latest catalog before handing approved inputs to the launcher. Approval-only reviews submit a session request to `POST /api/v1/pam/access-requests` with the revalidated account ID and duration in seconds. They never open a terminal. The CLI handles MFA during connection.
 
 Requests reads the [PAM access request API](https://github.com/Infisical/infisical/blob/main/backend/src/ee/routes/v1/pam-routers/pam-access-request-router.ts) by folder and filters by requester, access type and visible account ID. The client treats the current catalog grant as authoritative. Decisions can still be visible after grants expire. No background service runs after closing the browser.
 

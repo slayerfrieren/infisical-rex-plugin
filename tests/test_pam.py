@@ -20,31 +20,26 @@ class PamTests(unittest.TestCase):
         root = Path(temp.name)
         plugin = root / "plugin with spaces"
         plugin.mkdir()
-        if os.environ.get("TEST_GO_BROWSER") == "1":
-            (plugin / "bin").mkdir()
-            shutil.copy(ROOT / "bin/infisical-rex", plugin / "bin")
-        shutil.copy(ROOT / "infisical.lua", plugin)
-        shutil.copy(ROOT / "quick.lua", plugin)
-        shutil.copy(ROOT / "accounts.py", plugin)
-        shutil.copy(ROOT / "favorites.py", plugin)
-        shutil.copy(ROOT / "rex_tabs.py", plugin)
-        (plugin / "db_client.py").write_text(
-            f'import os\nos.environ["PATH"] = "{root}"\nos.environ["REX_SERVER"] = "unix://{root}/rex.sock"\n'
-            + (ROOT / "db_client.py").read_text()
-        )
+        (plugin / "bin").mkdir()
+        for file in ("infisical.lua", "infisical_blocks.lua", "quick.lua"):
+            shutil.copy(ROOT / file, plugin)
+        # A Go test executable supplies an in-memory catalog. Restrict PATH
+        # after login so even direct CLI handoffs can only reach our stub.
+        subprocess.run(["go", "test", "-c", "-o", str(root / "fixture"),
+                        "./cmd/infisical-rex"], cwd=ROOT, check=True)
+        wrapper = plugin / "bin/infisical-rex"
+        wrapper.write_text(f'''#!/bin/bash
+export PATH={shlex.quote(str(root))}
+export REX_TEST_FIXTURE=1
+unset INFISICAL_TOKEN
+export REX_SERVER="unix://{root}/rex.sock"
+export XDG_CONFIG_HOME="{root}/config"
+exec "{root}/fixture" "$@"
+''')
+        wrapper.chmod(0o700)
         (root / "psql").symlink_to("/usr/bin/false")
-        shutil.copy(ROOT / "browser.py", plugin / "tui.py")
-        (root / "python3").symlink_to(shutil.which("python3"))
         (root / "rex").symlink_to(shutil.which("rex"))
-        shutil.copy(ROOT / "tests/catalog_fixture.py", plugin / "browser.py")
         cls.plugin = plugin
-        # Ensure the only possible CLI is our stub, even after a login shell sets PATH.
-        (plugin / "pam.sh").write_text(
-            f'export PATH={shlex.quote(str(root))}\n' + (ROOT / "pam.sh").read_text()
-        )
-        (plugin / "environment.sh").write_text(
-            f'export PATH={shlex.quote(str(root))}\n' + (ROOT / "environment.sh").read_text()
-        )
         stub = root / "infisical"
         stub.write_text('#!/bin/bash\nprintf "arg=<%s>\\n" "$@"\necho STUB_DONE\nif [[ $1 == run || "$*" == *"--reason=hold"* ]]; then /bin/sleep 5; fi\n')
         stub.chmod(0o700)
@@ -52,6 +47,7 @@ class PamTests(unittest.TestCase):
         config.write_text(f'''
 local pam = dofile("{plugin}/infisical.lua")
 pam.shortcuts()
+pam.native({{agents = true}})
 pam.favorite("db", "Demo DB", {{
     path = "demo/read only", profile = "sandbox", org = "example", duration = "30m",
     port = 15432, target = "db.example.test",
@@ -113,6 +109,98 @@ pam.favorite("db", "Demo DB", {{
         self.assertEqual([s for s in lines if s.startswith("arg=")],
                          [f"arg=<{arg}>" for arg in ("pam", "access", *expected)])
 
+    def test_scoped_shell(self):
+        self.launch("infisical_secrets")
+        self.screen("Checkout")
+        self.rex("send-key", *self.tab, "enter")
+        self.screen("prod")
+        self.rex("send-key", *self.tab, "enter")
+        self.assertNotIn("must-stay-hidden", self.screen("CACHE_URL"))
+        self.rex("send-key", *self.tab, "ctrl+e")
+        self.assertNotIn("STUB_DONE", self.screen("Type open"))
+        self.answer("Type open", "cancel")
+        self.screen("CACHE_URL")
+        self.rex("send-key", *self.tab, "ctrl+e")
+        self.answer("Type open", "open")
+        output = self.screen("STUB_DONE")
+        for value in ("run", "--profile=sandbox", "--projectId=demo", "--env=dev", "--path=/"):
+            self.assertIn("arg=<" + value + ">", output)
+
+    def test_preview_blocks(self):
+        if "io.infisical.explorer.pam" not in self.rex("block", "types"):
+            if os.environ.get("REQUIRE_NATIVE"):
+                self.fail("Preview block types missing")
+            self.skipTest("Requires a Rex build with Lua block types")
+        session = self.launch("infisical_pam_db")["session_id"]
+
+        def focus(block):
+            self.tab = ["-s", session, "-b", block]
+            # A GUI client normally sends the first terminal size.
+            self.rex("block", "call", *self.tab, "resize", '{"columns":92,"rows":22}')
+
+        def start(product):
+            result = json.loads(self.rex("do", "-s", session, "infisical_native_" + product,
+                                         "demo=true", "--json"))
+            focus(result["block_ids"][0])
+
+        def method(name):
+            return json.loads(self.rex("block", "call", *self.tab, name))
+
+        def latest(flavor):
+            for _ in range(50):
+                blocks = json.loads(self.rex("block", "list", "-s", session, "--json"))["blocks"]
+                if blocks[-1]["flavor"].endswith(flavor):
+                    return blocks[-1]["block_id"]
+                time.sleep(.05)
+            self.fail("Missing split " + flavor)
+
+        start("pam")
+        self.screen("dev/bastion")
+        browser = self.tab[-1]
+        self.rex("send-key", *self.tab, "ctrl+d")
+        panel = latest(".details")
+        focus(panel)
+        self.screen("dev/bastion")
+        focus(browser)
+        self.rex("send", *self.tab, "--", "reports")
+        self.screen("reports▏")
+        item = method("account_details")
+        self.assertEqual(item["checks"], "Reason")
+        self.assertEqual(set(item), {"name", "kind", "demo", "status", "max_seconds", "checks"})
+        focus(panel)
+        self.screen("staging/reports")
+        focus(browser)
+        self.rex("send-key", *self.tab, "enter")
+        focus(latest(".shell"))
+        self.screen("Simulation")
+        self.rex("send-key", *self.tab, "esc")
+
+        start("requests")
+        self.screen("staging/cluster")
+        self.assertEqual(method("selection")["status"], "Pending")
+        start("favorites")
+        self.screen("dev/bastion")
+        self.assertEqual(method("selection")["name"], "dev/bastion")
+        start("sessions")
+        self.screen("Active sessions")
+        self.assertTrue(method("session_status")["expires"])
+        start("secrets")
+        self.screen("Checkout")
+        for marker in ("prod", "services", "/services"):
+            self.rex("send-key", *self.tab, "enter")
+            self.screen(marker)
+        self.rex("send", *self.tab, "--", "CACHE")
+        self.screen("CACHE▏")
+        self.assertIn("overrides", method("provenance")["sources"])
+        self.rex("send-key", *self.tab, "tab")
+        self.screen("↔ prod")
+        self.assertEqual(method("compare")["status"], "Source differs")
+        result = json.loads(self.rex("block", "new", "-s", session,
+                                    "io.infisical.explorer.secrets", '{"demo":true}', "--json"))
+        focus(result["block_ids"][0])
+        self.screen("Checkout")
+        self.assertEqual(method("selection"), {"error": "disabled"})
+
     def test_palette_and_favorite(self):
         first = self.launch("infisical_pam")
         self.answer("demo/bastion", "bastion")
@@ -158,9 +246,8 @@ pam.favorite("db", "Demo DB", {{
         self.check_args("demo/$(echo literal)", "--duration=15m", "--proxy", "--reason=--help")
 
     def review(self):
-        if os.environ.get("TEST_GO_BROWSER") == "1":
-            self.answer("Audit reason (required)", "hold")
-            self.answer("Enter Submit", "")
+        self.answer("Audit reason (required)", "hold")
+        self.answer("Enter Submit", "")
 
     def test_browser(self):
         tab = self.launch("infisical_pam_accounts")
@@ -168,10 +255,9 @@ pam.favorite("db", "Demo DB", {{
         self.assertIn("Unavailable", screen)
         self.rex("send", *self.tab, "postgres")
         self.assertNotIn("demo/bastion", self.screen("1 / 3"))
-        if os.environ.get("TEST_GO_BROWSER") == "1":
-            self.screen("Proxy + psql")
-            for _ in range(2):
-                self.rex("send-key", *self.tab, "tab")
+        self.screen("Proxy + psql")
+        for _ in range(2):
+            self.rex("send-key", *self.tab, "tab")
         self.rex("send-key", *self.tab, "tab")
         self.screen("Proxy + Shell")
         self.rex("send-key", *self.tab, "enter")
@@ -179,7 +265,6 @@ pam.favorite("db", "Demo DB", {{
         self.screen("Opened demo/db")
         self.assertIn("PAM · demo/db", self.rex("window", "ls", "-s", tab["session_id"]))
 
-    @unittest.skipUnless(os.environ.get("TEST_GO_BROWSER") == "1", "Go browser only")
     def test_go_navigation(self):
         self.launch("infisical_pam_accounts")
         self.screen("demo/bastion")
@@ -216,12 +301,7 @@ pam.favorite("db", "Demo DB", {{
         self.screen("demo/bastion")
         self.rex("send", *self.tab, "postgres")
         self.screen("1 / 3")
-        if os.environ.get("TEST_GO_BROWSER") == "1":
-            self.screen("Proxy + psql")
-        else:
-            for mode in ("Proxy + Shell", "Proxy + psql"):
-                self.rex("send-key", *self.tab, "tab")
-                self.screen(mode)
+        self.screen("Proxy + psql")
         self.rex("send-key", *self.tab, "enter")
         self.review()
         self.screen("Opened demo/db")
@@ -340,7 +420,6 @@ pam.favorite("db", "Demo DB", {{
         self.assertEqual(view["windows"][0]["focused_block_id"], original["block_id"])
         self.assertEqual(len(view["windows"][0]["layers"]), 1)
 
-    @unittest.skipUnless(os.environ.get("TEST_GO_BROWSER") == "1", "Go mouse support")
     def test_popup_mouse(self):
         original = self.popup()
         session = original["session_id"]
@@ -377,7 +456,6 @@ pam.favorite("db", "Demo DB", {{
         self.tab = ["-s", session, "-b", active["focused_block_id"]]
         self.check_args("demo/db", "--duration=15m", "--profile=sandbox", "--reason=ticket $(echo literal)")
 
-    @unittest.skipUnless(os.environ.get("TEST_GO_BROWSER") == "1", "Go popup")
     def test_restore_and_cancel_review(self):
         original = self.popup()
         session = original["session_id"]
@@ -487,7 +565,6 @@ dofile("{self.plugin}/quick.lua")
         self.rex("send-key", *self.tab, "ctrl+r")
         self.assertIn("demo/bastion", self.screen("3 / 3"))
 
-    @unittest.skipUnless(os.environ.get("TEST_GO_BROWSER") == "1", "Go navigation")
     def test_filters_refresh_and_switcher(self):
         self.launch("infisical_pam_accounts")
         self.screen("demo/bastion")

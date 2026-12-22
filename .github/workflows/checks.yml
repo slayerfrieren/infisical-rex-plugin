@@ -16,8 +16,6 @@ jobs:
       - run: go test ./...
       - run: go vet ./...
       - run: go build -trimpath -o bin/infisical-rex ./cmd/infisical-rex
-      - run: python3 -m compileall -q .
-      - run: python3 -m unittest discover -s tests -p 'test_accounts.py' -v
-      - run: python3 -m unittest discover -s tests -p 'test_tabs.py' -v
-      - run: python3 -m unittest discover -s tests -p 'test_db_client.py' -v
-      - run: shellcheck pam.sh environment.sh
+      - run: shellcheck install.sh scripts/package.sh
+      - run: scripts/package.sh v0.0.0
+      - run: HOME="$(mktemp -d)" bin/infisical-rex --install

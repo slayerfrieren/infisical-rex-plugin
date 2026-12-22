@@ -1,7 +1,7 @@
 <h1 align="center">Infisical for Rex</h1>
 
 <p align="center">
-  Find a PAM account, request access, and open a connection in <a href="https://www.superlogical.com/rex">Rex</a>.
+  Explore secret keys, request PAM access, and open a connection in <a href="https://www.superlogical.com/rex">Rex</a>.
 </p>
 
 <p align="center">
@@ -34,29 +34,31 @@ go run ./cmd/infisical-rex --demo
 
 Type `postgres approval` and press <kbd>Enter</kbd> to preview the access review. The first build downloads dependencies. The demo uses fictional accounts, keeps stars in memory, and never submits a request or opens a connection.
 
+For an offline tour of Secrets, run `go run ./cmd/infisical-rex --demo-secrets`. Open **Checkout → dev**, select **CACHE_URL** to see which import wins, then press **Tab** to compare with prod.
+
 ## Install
 
-This community plugin runs on **macOS**. On the Rex host, install [Rex](https://www.superlogical.com/rex), the [Infisical CLI](https://infisical.com/docs/cli/reference), Go 1.26+, Python 3.9+ with curses, and Bash. No extra Python packages are needed.
+This community plugin runs on **macOS** with [Rex](https://www.superlogical.com/rex) and the [Infisical CLI](https://infisical.com/docs/cli/reference). The Go executable includes the Lua integration. Building from source requires Go 1.26+. Python is no longer a runtime dependency.
 
-### 1. Build the browser
+### 1. Install from source
 
-If you skipped the demo, run the [clone command](#try-the-demo) first. Review the checkout and [security notes](SECURITY.md) before loading the plugin. It runs with your user permissions.
+Start with the [clone command](#try-the-demo). Review the checkout and [security notes](SECURITY.md) before installing.
 
 ```sh
 cd ~/infisical-rex-plugin
-go build -trimpath -o bin/infisical-rex ./cmd/infisical-rex
-infisical pam access --help
-(cd ~ && infisical profile current)
+./install.sh --source --configure
 ```
 
-If needed, run `infisical login`. Check the profile and organization from your home directory, where Rex starts PAM.
+The installer checks the proposed default Rex config and backs up an existing file before changing it. It recognizes the previous README import and preserves your shortcuts and favorites. If you used `--configure`, continue to [reload Rex](#3-reload-rex).
+
+**Custom config or shortcuts?** Omit `--configure` to install without editing Rex. Follow step 2. See [updates and rollback](docs/guide.md#maintenance) for checkout users and prebuilt releases once published.
 
 ### 2. Bind the popup
 
-Add this block once to `~/.config/rex/init.lua` or your custom Rex config. Change either shortcut if it’s already in use.
+Add the following once in your Rex config, replacing any previous plugin import. Keep your own bindings if you already have them.
 
 ```lua
-local pam = dofile(os.getenv("HOME") .. "/infisical-rex-plugin/infisical.lua")
+local pam = dofile(os.getenv("HOME") .. "/.local/share/infisical-rex/current/infisical.lua")
 pam.shortcuts("cmd+alt+k")
 rex.bind("cmd+shift+k", "infisical_pam_popup")
 ```
@@ -67,7 +69,7 @@ rex.bind("cmd+shift+k", "infisical_pam_popup")
 rex config check && rex config reload
 ```
 
-Press **⌘⇧K** or choose **Infisical PAM · Floating browser** from the palette. Prefer a persistent browser tab? Press **⌘⌥K**, release, then press **B**.
+Check your profile with `(cd ~ && infisical profile current)`. If needed, run `infisical login`. Press **⌘⇧K** or choose **Infisical PAM · Floating browser** from the palette. Prefer a persistent browser tab? Press **⌘⌥K**, release, then press **B**.
 
 ## Keyboard shortcuts
 
@@ -87,6 +89,12 @@ You can also click tabs, scroll through accounts, and click **[Open]**. Selectin
 **Need approval?** Review the duration and reason, then confirm **Request access**. Follow the decision in **Requests**. Once granted, press <kbd>Enter</kbd> to review the connection. Approval never starts a session automatically.
 
 **Already connected?** Open **Sessions** to focus a pane, check time remaining, or stop a managed proxy. [Learn how local panes and PAM sessions differ →](docs/guide.md#sessions-and-approvals)
+
+## Secrets
+
+Press **⌘⌥K**, release, then press **K**. Choose a project, environment and folder. Search by key, inspect import sources, and compare which keys appear in two environments. The browser requests metadata with values hidden. A separate **Ctrl+E** flow asks you to confirm before launching a shell with secrets.
+
+[Secrets guide](docs/guide.md#secrets) · [Optional native Rex blocks and read-only methods](docs/guide.md#native-blocks-preview)
 
 ## Resource workspaces
 
